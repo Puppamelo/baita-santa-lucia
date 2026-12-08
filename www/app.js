@@ -190,6 +190,8 @@ function creaSupabase() {
     async aggiorna(tab, id, patch) { return ok(await sb.from(tab).update(patch).eq('id', id).select().single()); },
     async elimina(tab, id) { ok(await sb.from(tab).delete().eq('id', id)); },
     async salvaAssetto(data, servizio, gruppo, valore) { ok(await sb.from('assetti').upsert({ data, servizio, gruppo, valore })); },
+    async cestino() { return ok(await sb.rpc('cestino')); },
+    async ripristina(id) { ok(await sb.rpc('ripristina', { sid: id })); },
     ascolta(cb) {
       let ch = sb.channel('baita-db');
       for (const t of ['prenotazioni', 'assetti', 'agenda', 'profili']) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t));
@@ -263,6 +265,17 @@ function creaProva() {
       if (i >= 0) D.assetti[i] = r; else D.assetti.push(r);
       log(prima ? 'modificata' : 'inserita', 'assetti', prima, r); salva('assetti');
     },
+    async cestino() {
+      const limite = new Date(Date.now() - 90 * 864e5).toISOString();
+      return D.storico.filter((x) => x.azione === 'cancellata' && ['prenotazioni', 'agenda'].includes(x.tabella) && x.quando > limite && x.prima
+        && !D[x.tabella].some((r) => r.id === x.prima.id));
+    },
+    async ripristina(id) {
+      const x = D.storico.find((y) => y.id === id && y.azione === 'cancellata'); if (!x) throw new Error('Elemento non trovato nel cestino');
+      if (D[x.tabella].some((r) => r.id === x.prima.id)) throw new Error('Già ripristinata');
+      const r = Object.assign({}, x.prima, { modificato_da: D.sess, modificato_il: new Date().toISOString() });
+      D[x.tabella].push(r); log('ripristinata', x.tabella, null, r); salva(x.tabella);
+    },
     ascolta(cb) { ascoltatore = cb; }
   };
 }
@@ -274,7 +287,7 @@ const DB = PROVA ? creaProva() : creaSupabase();
    --------------------------------------------------------------------- */
 const S = {
   utente: null, profilo: null, profili: {},
-  pren: [], assetti: [], agenda: [], storico: [],
+  pren: [], assetti: [], agenda: [], storico: [], cestino: null,
   zoom: false, mese: null, giornoAgenda: null, filtroStorico: '',
   sheet: null           // contenuto del foglio aperto
 };
@@ -311,6 +324,7 @@ function rotta() {
   if (h[0] === 'agenda') return { v: 'agenda', data: h[1] };
   if (h[0] === 'utenti') return { v: 'utenti' };
   if (h[0] === 'storico') return { v: 'storico' };
+  if (h[0] === 'cestino') return { v: 'cestino' };
   return { v: 'home' };
 }
 const vai = (h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -359,6 +373,7 @@ function render(daRealtime) {
   else if (r.v === 'agenda') app.innerHTML = vistaAgenda(r);
   else if (r.v === 'utenti' && isAdmin()) app.innerHTML = vistaUtenti();
   else if (r.v === 'storico' && isAdmin()) { app.innerHTML = vistaStorico(); if (!daRealtime) caricaStorico(); }
+  else if (r.v === 'cestino') { app.innerHTML = vistaCestino(); caricaCestino(); }
   else app.innerHTML = vistaHome();
   if (daRealtime) { window.scrollTo(0, y); const m2 = document.querySelector('.mapwrap'); if (m2) m2.scrollLeft = mx; } else window.scrollTo(0, 0);
   if (daRealtime && sheetAperto && S.sheet && S.sheet.tipo === 'tavolo') renderSheet();
@@ -371,6 +386,7 @@ function vistaHome() {
   h += '<main><div class="menu">';
   h += '<button data-a="vai" data-h="#/agenda">📅 Agenda</button>';
   if (isAdmin()) h += '<button data-a="vai" data-h="#/utenti">👥 Utenti</button><button data-a="vai" data-h="#/storico">🕘 Storico</button>';
+  h += '<button data-a="vai" data-h="#/cestino">🗑 Cestino</button>';
   h += '<button data-a="esci">⎋ Esci</button></div>';
   for (let i = 0; i <= GIORNI_AVANTI; i++) {
     const d = iso(piuGiorni(oggi, i));
@@ -625,6 +641,27 @@ function vistaStorico() {
   return h + '</main>';
 }
 
+/* ---------- CESTINO (tutti gli utenti attivi) ---------- */
+async function caricaCestino() {
+  try { S.cestino = await DB.cestino(); } catch (e) { S.cestino = []; toast(traduciErrore(e)); }
+  if (rotta().v === 'cestino') $('#app').innerHTML = vistaCestino();
+}
+function vistaCestino() {
+  let h = barra('Cestino', 'prenotazioni e note cancellate (ultimi 90 giorni)', true) + '<main>';
+  if (S.cestino === null) return h + '<div class="vuoto">Caricamento…</div></main>';
+  if (!S.cestino.length) return h + '<div class="vuoto">Il cestino è vuoto.</div></main>';
+  S.cestino.forEach((s) => {
+    const r = s.prima || {};
+    const cosa = s.tabella === 'agenda' ? 'Nota in agenda' : 'Prenotazione';
+    h += `<div class="card"><div class="t">${esc(r.nome)} x${esc(r.ospiti || '?')}</div>
+      <div class="m">${cosa} · ${r.data ? etichettaData(r.data, true) : ''} ${r.servizio ? SERV[r.servizio] : ''}${r.orario ? ' ' + esc(r.orario) : ''}${r.tavolo ? ' · ' + esc(nomeUnita(r.tavolo)) : ''}${r.telefono ? ' · ' + esc(r.telefono) : ''}</div>
+      ${r.note ? `<div class="m">${esc(r.note)}</div>` : ''}
+      <div class="m">Cancellata il ${quando(s.quando)} da <b>${esc(s.utente_nome || nomeUtente(s.utente))}</b></div>
+      <div style="margin-top:8px"><button class="btn small" data-a="ripristina" data-id="${s.id}">↩ Ripristina</button></div></div>`;
+  });
+  return h + '</main>';
+}
+
 /* ---------- ACCESSO ---------- */
 let modoLogin = 'accedi';
 function renderLogin(err) {
@@ -779,6 +816,16 @@ const AZ = {
     const n = S.agenda.find((x) => x.id === el.dataset.id); if (!n) return;
     if (!(await chiedi(`Eliminare la nota di ${n.nome}?`, 'Elimina', true))) return;
     try { await DB.elimina('agenda', n.id); await caricaDati(); toast('Nota eliminata'); render(true); } catch (e) { toast(traduciErrore(e)); }
+  },
+
+  // cestino
+  async ripristina(el) {
+    const id = Number(el.dataset.id) || el.dataset.id;
+    const s = (S.cestino || []).find((x) => String(x.id) === String(id)); if (!s) return;
+    const r = s.prima || {};
+    if (r.data && r.data < oggiIso() && !(await chiedi(`La data (${etichettaData(r.data)}) è già passata. Ripristinare lo stesso?`, 'Ripristina'))) return;
+    try { await DB.ripristina(s.id); await caricaDati(); toast(`Ripristinata: ${r.nome}`); S.cestino = null; render(); }
+    catch (e) { toast(traduciErrore(e)); }
   },
 
   // utenti
