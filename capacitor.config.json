@@ -1,6 +1,6 @@
 {
   "appId": "it.baitasantalucia.prenotazioni",
-  "appName": "Baita S. Lucia",
+  "appName": "Prenotazioni",
   "webDir": "www",
   "android": { "allowMixedContent": false }
 }
