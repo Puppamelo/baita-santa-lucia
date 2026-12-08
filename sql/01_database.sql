@@ -229,3 +229,14 @@ begin
     end if;
   end loop;
 end $$;
+
+-- ---------- PERMESSI (i progetti Supabase nuovi non li danno da soli) ----
+grant usage on schema public to authenticated;
+grant select, update on public.profili to authenticated;
+grant select, insert, update, delete on public.assetti to authenticated;
+grant select, insert, update, delete on public.prenotazioni to authenticated;
+grant select, insert, update, delete on public.agenda to authenticated;
+grant select on public.storico to authenticated;
+revoke execute on function public.sono_attivo(), public.sono_admin(), public.crea_profilo(),
+  public.firma_record(), public.firma_assetto(), public.registra_storico() from anon, public;
+grant execute on function public.sono_attivo(), public.sono_admin() to authenticated;
