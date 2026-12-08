@@ -1,0 +1,17 @@
+{
+  "name": "baita-santa-lucia",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Prenotazioni tavoli Baita Santa Lucia",
+  "scripts": {
+    "android": "npx cap add android && npx capacitor-assets generate --android && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^7.0.0"
+  }
+}

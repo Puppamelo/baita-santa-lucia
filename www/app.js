@@ -1,0 +1,831 @@
+/* =====================================================================
+   BAITA SANTA LUCIA - Prenotazioni tavoli
+   Web app + APK Android (Capacitor). Dati condivisi in tempo reale con Supabase.
+   ===================================================================== */
+(function () {
+'use strict';
+
+const CFG = window.BAITA_CONFIG || {};
+const PROVA = !CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY;
+const GIORNI_AVANTI = 7;           // oggi + 7 giorni = "da martedì a martedì"
+
+/* ---------------------------------------------------------------------
+   UTILITÀ
+   --------------------------------------------------------------------- */
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const daIso = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const piuGiorni = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const oggiIso = () => iso(new Date());
+const GIORNI = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'];
+const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+const etichettaData = (s, anno) => { const d = daIso(s); return `${GIORNI[d.getDay()]} ${d.getDate()} ${MESI[d.getMonth()]}${anno ? ' ' + d.getFullYear() : ''}`; };
+const breveData = (s) => { const d = daIso(s); return `${GIORNI[d.getDay()].slice(0, 3)} ${d.getDate()}/${d.getMonth() + 1}`; };
+const quando = (ts) => { if (!ts) return ''; const d = new Date(ts); return `${d.getDate()}/${d.getMonth() + 1} alle ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const SERV = { pranzo: 'Pranzo', cena: 'Cena' };
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Date.now() + Math.random().toString(16).slice(2));
+const oraOra = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+// prenotazione di oggi, orario passato e cliente non ancora segnato come arrivato
+const inRitardo = (p) => !p.arrivato_il && p.orario && p.data === oggiIso() && p.orario <= oraOra();
+const ordinaOrario = (a, b) => (a.orario || '99').localeCompare(b.orario || '99') || (a.nome || '').localeCompare(b.nome || '');
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), 2600);
+}
+
+/* ---------------------------------------------------------------------
+   PIANTINA (stesse proporzioni della foto, spazio 1080 x 1500)
+   r = [x, y, larghezza, altezza]   cap = posti indicativi
+   --------------------------------------------------------------------- */
+const T = {
+  N:   { nome: 'Nicchia',    r: [38, 100, 184, 180],  cap: 2 },
+  '5': { nome: '5',          r: [272, 95, 294, 182],  cap: 6, div: true },
+  '6': { nome: '6',          r: [596, 95, 290, 182],  cap: 6, div: true },
+  GEL: { nome: 'Gelati',     r: [910, 270, 145, 147], cap: 4 },
+  '3': { nome: '3',          r: [46, 310, 188, 292],  cap: 7, div: true },
+  '2B':{ nome: '2B',         r: [284, 307, 172, 118], cap: 2 },
+  '2A':{ nome: '2A',         r: [284, 486, 172, 116], cap: 2 },
+  '1B':{ nome: '1B',         r: [484, 486, 170, 116], cap: 2 },
+  '1A':{ nome: '1A',         r: [682, 486, 170, 116], cap: 3 },
+  CAM: { nome: 'Camino',     r: [68, 655, 342, 170],  cap: 5, div: true },
+  SEP: { nome: 'Separé',     r: [462, 655, 330, 170], cap: 6, div: true },
+  TV1: { nome: 'TV 1',       r: [84, 875, 226, 270],  cap: 5, div: true },
+  TAV: { nome: 'Taverna',    r: [388, 875, 216, 268], cap: 6, div: true },
+  TV2: { nome: 'TV 2',       r: [84, 1190, 226, 258], cap: 5, div: true },
+  SOT: { nome: 'Sottoscala', r: [388, 1190, 216, 258],cap: 6, div: true },
+  '7': { nome: '7',          r: [658, 1342, 186, 104],cap: 2 }
+};
+const MURI = [[8, 58, 1052, 9], [8, 58, 9, 1432], [38, 628, 868, 9], [898, 628, 9, 190], [342, 875, 9, 575]];
+
+const UNIONI = {
+  '3+N':       { nome: '3 + N',                    cap: 9 },
+  '1A+1B':     { nome: '1A + 1B',                  cap: 6 },
+  '1A+1B+2A':  { nome: '1A + 1B + 2A',             cap: 8 },
+  '2A+2B':     { nome: '2A + 2B',                  cap: 4 },
+  'CAM+SEP':   { nome: 'Camino + Separé',          cap: 10 },
+  'TV1+TV2':   { nome: 'TV1 + TV2',                cap: 9 },
+  'TAV+SOT':   { nome: 'Taverna + Sottoscala',     cap: 11 },
+  'SOT+7':     { nome: 'Sottoscala + 7',           cap: 8 },
+  'TAV+SOT+7': { nome: 'Taverna + Sottoscala + 7', cap: 15 }
+};
+
+// Gruppi di tavoli che si possono dividere/unire tra loro, con le unioni ammesse
+const GRUPPI = [
+  { id: 'g5', nome: 'Tavolo 5', tavoli: ['5'], unioni: [[]] },
+  { id: 'g6', nome: 'Tavolo 6', tavoli: ['6'], unioni: [[]] },
+  { id: 'g3', nome: '3 e Nicchia', tavoli: ['3', 'N'], unioni: [[], ['3+N']] },
+  { id: 'g1', nome: '1A, 1B, 2A, 2B', tavoli: ['1A', '1B', '2A', '2B'], unioni: [[], ['1A+1B'], ['1A+1B+2A'], ['2A+2B'], ['1A+1B', '2A+2B']] },
+  { id: 'gC', nome: 'Camino e Separé', tavoli: ['CAM', 'SEP'], unioni: [[], ['CAM+SEP']] },
+  { id: 'gT', nome: 'TV 1 e TV 2', tavoli: ['TV1', 'TV2'], unioni: [[], ['TV1+TV2']] },
+  { id: 'gS', nome: 'Taverna, Sottoscala e 7', tavoli: ['TAV', 'SOT', '7'], unioni: [[], ['TAV+SOT'], ['SOT+7'], ['TAV+SOT+7']] },
+  { id: 'gG', nome: 'Gelati', tavoli: ['GEL'], unioni: [[]] }
+];
+
+const nomeMeta = (t, l) => (/^\d/.test(T[t].nome) ? T[t].nome + l : T[t].nome + ' ' + l);
+function nomeUnita(id) {
+  if (!id) return '?';
+  if (UNIONI[id]) return UNIONI[id].nome;
+  const m = id.match(/^(.+)-([AB])$/);
+  if (m && T[m[1]]) return nomeMeta(m[1], m[2]);
+  return T[id] ? T[id].nome : id;
+}
+function meta(r) { // divide un rettangolo in due (sul lato lungo)
+  const [x, y, w, h] = r, g = 10;
+  if (w >= h) { const ww = (w - g) / 2; return [[x, y, ww, h], [x + ww + g, y, ww, h]]; }
+  const hh = (h - g) / 2; return [[x, y, w, hh], [x, y + hh + g, w, hh]];
+}
+function opzioniGruppo(g) {
+  const out = [];
+  for (const us of g.unioni) {
+    const inU = new Set(us.flatMap((k) => k.split('+')));
+    const divisibili = g.tavoli.filter((t) => T[t].div && !inU.has(t));
+    for (let mask = 0; mask < (1 << divisibili.length); mask++) {
+      out.push({ u: us.slice(), d: divisibili.filter((t, i) => mask & (1 << i)) });
+    }
+  }
+  return out;
+}
+const chiaveOpz = (v) => JSON.stringify({ u: [...((v && v.u) || [])].sort(), d: [...((v && v.d) || [])].sort() });
+function normalizza(g, v) {
+  const k = chiaveOpz(v || {});
+  return opzioniGruppo(g).find((o) => chiaveOpz(o) === k) || { u: [], d: [] };
+}
+function etichettaOpz(g, o) {
+  const inU = new Set(o.u.flatMap((k) => k.split('+')));
+  const parti = o.u.map((k) => UNIONI[k].nome + ' (uniti)');
+  for (const t of g.tavoli) {
+    if (inU.has(t)) continue;
+    if (T[t].div) parti.push(o.d.includes(t) ? `${T[t].nome} diviso (${nomeMeta(t, 'A')} / ${nomeMeta(t, 'B')})` : `${T[t].nome} intero`);
+    else parti.push(T[t].nome);
+  }
+  return parti.join(' · ');
+}
+// Tutti i tavoli "veri" di un servizio, in base all'assetto scelto
+function calcolaUnita(assetti) {
+  const out = [];
+  for (const g of GRUPPI) {
+    const v = normalizza(g, assetti[g.id]);
+    const inU = new Set();
+    for (const k of v.u) {
+      const membri = k.split('+'); membri.forEach((m) => inU.add(m));
+      out.push({ id: k, nome: UNIONI[k].nome, cap: UNIONI[k].cap, rects: membri.map((m) => T[m].r), gruppo: g.id, tipo: 'unito' });
+    }
+    for (const t of g.tavoli) {
+      if (inU.has(t)) continue;
+      if (v.d.includes(t)) {
+        const [a, b] = meta(T[t].r), c = Math.ceil(T[t].cap / 2);
+        out.push({ id: t + '-A', nome: nomeMeta(t, 'A'), cap: c, rects: [a], gruppo: g.id, tipo: 'meta' });
+        out.push({ id: t + '-B', nome: nomeMeta(t, 'B'), cap: c, rects: [b], gruppo: g.id, tipo: 'meta' });
+      } else out.push({ id: t, nome: T[t].nome, cap: T[t].cap, rects: [T[t].r], gruppo: g.id, tipo: 'intero' });
+    }
+  }
+  return out;
+}
+function ponte(a, b) { // collegamento disegnato tra due tavoli uniti
+  const [ax, ay, aw, ah] = a, [bx, by, bw, bh] = b, s = 22;
+  const ox1 = Math.max(ax, bx), ox2 = Math.min(ax + aw, bx + bw);
+  if (ox2 - ox1 > 20) { const cx = (ox1 + ox2) / 2, top = Math.min(ay + ah, by + bh), bot = Math.max(ay, by); return [cx - s / 2, top, s, bot - top]; }
+  const oy1 = Math.max(ay, by), oy2 = Math.min(ay + ah, by + bh);
+  const cy = oy2 - oy1 > 20 ? (oy1 + oy2) / 2 : (ay + ah / 2 + by + bh / 2) / 2;
+  const left = Math.min(ax + aw, bx + bw), right = Math.max(ax, bx);
+  return [left, cy - s / 2, right - left, s];
+}
+
+/* ---------------------------------------------------------------------
+   DATI: Supabase (vero) oppure modalità prova (solo su questo dispositivo)
+   --------------------------------------------------------------------- */
+function traduciErrore(e) {
+  const m = (e && (e.message || e.error_description || e.msg)) || String(e);
+  if (/Invalid login credentials/i.test(m)) return 'Email o password sbagliate.';
+  if (/Email not confirmed/i.test(m)) return 'Devi prima confermare la mail: controlla la posta.';
+  if (/already registered|already been registered/i.test(m)) return 'Questa email è già registrata: usa "Accedi".';
+  if (/Password should be at least/i.test(m)) return 'La password deve avere almeno 6 caratteri.';
+  if (/rate limit/i.test(m)) return 'Troppi tentativi, riprova tra qualche minuto.';
+  if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Nessuna connessione a internet.';
+  if (/row-level security/i.test(m)) return 'Non hai il permesso (account non ancora approvato?).';
+  return m;
+}
+
+function creaSupabase() {
+  const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
+  });
+  const ok = ({ data, error }) => { if (error) throw error; return data; };
+  return {
+    async sessione() { const { data } = await sb.auth.getSession(); return data.session ? { id: data.session.user.id, email: data.session.user.email } : null; },
+    async accedi(email, pw) { const d = ok(await sb.auth.signInWithPassword({ email, password: pw })); return { id: d.user.id, email: d.user.email }; },
+    async registrati(nome, email, pw) { const d = ok(await sb.auth.signUp({ email, password: pw, options: { data: { nome } } })); return d.session ? { id: d.user.id, email: d.user.email } : null; },
+    async esci() { await sb.auth.signOut(); },
+    async leggi(tab, f = {}) {
+      let q = sb.from(tab).select('*');
+      if (f.da) q = q.gte('data', f.da);
+      if (f.a) q = q.lte('data', f.a);
+      if (tab === 'storico') q = q.order('quando', { ascending: false }).limit(400);
+      return ok(await q);
+    },
+    async inserisci(tab, row) { return ok(await sb.from(tab).insert(row).select().single()); },
+    async aggiorna(tab, id, patch) { return ok(await sb.from(tab).update(patch).eq('id', id).select().single()); },
+    async elimina(tab, id) { ok(await sb.from(tab).delete().eq('id', id)); },
+    async salvaAssetto(data, servizio, gruppo, valore) { ok(await sb.from('assetti').upsert({ data, servizio, gruppo, valore })); },
+    ascolta(cb) {
+      let ch = sb.channel('baita-db');
+      for (const t of ['prenotazioni', 'assetti', 'agenda', 'profili']) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t));
+      ch.subscribe();
+    }
+  };
+}
+
+function creaProva() {
+  const K = 'baita_prova_v1';
+  const carica = () => { try { return JSON.parse(localStorage.getItem(K)) || {}; } catch (e) { return {}; } };
+  let D = Object.assign({ utenti: [], profili: [], prenotazioni: [], assetti: [], agenda: [], storico: [], sess: null }, carica());
+  const canale = 'BroadcastChannel' in window ? new BroadcastChannel('baita') : null;
+  let ascoltatore = null;
+  const salva = (tab) => {
+    const mio = D.sess; const tutto = Object.assign({}, D); delete tutto.sess;
+    const salvato = carica(); localStorage.setItem(K, JSON.stringify(Object.assign(tutto, { sess: salvato.sess })));
+    localStorage.setItem(K + '_sess', mio || '');
+    if (canale && tab) canale.postMessage(tab);
+  };
+  D.sess = localStorage.getItem(K + '_sess') || null;
+  if (canale) canale.onmessage = (e) => { const s = D.sess; D = Object.assign(D, carica()); D.sess = s; ascoltatore && ascoltatore(e.data); };
+  const io = () => D.profili.find((p) => p.id === D.sess);
+  const log = (azione, tabella, prima, dopo) => {
+    const p = io();
+    D.storico.unshift({ id: Date.now() + Math.random(), quando: new Date().toISOString(), utente: D.sess, utente_nome: p && p.nome, azione, tabella,
+      record_id: (dopo || prima || {}).id, prima: prima || null, dopo: dopo || null });
+    D.storico = D.storico.slice(0, 400);
+  };
+  return {
+    async sessione() { const u = D.utenti.find((x) => x.id === D.sess); return u ? { id: u.id, email: u.email } : null; },
+    async accedi(email, pw) {
+      const u = D.utenti.find((x) => x.email.toLowerCase() === email.toLowerCase() && x.pw === pw);
+      if (!u) throw new Error('Invalid login credentials');
+      D.sess = u.id; salva(); return { id: u.id, email: u.email };
+    },
+    async registrati(nome, email, pw) {
+      if (D.utenti.some((x) => x.email.toLowerCase() === email.toLowerCase())) throw new Error('User already registered');
+      if (pw.length < 6) throw new Error('Password should be at least 6 characters');
+      const id = uuid(), primo = D.profili.length === 0;
+      D.utenti.push({ id, email, pw });
+      D.profili.push({ id, nome, email, ruolo: primo ? 'admin' : 'utente', stato: primo ? 'attivo' : 'in_attesa', creato_il: new Date().toISOString() });
+      D.sess = id; salva('profili'); return { id, email };
+    },
+    async esci() { D.sess = null; salva(); },
+    async leggi(tab, f = {}) {
+      let r = (D[tab] || []).slice();
+      if (f.da) r = r.filter((x) => x.data >= f.da);
+      if (f.a) r = r.filter((x) => x.data <= f.a);
+      return JSON.parse(JSON.stringify(r));
+    },
+    async inserisci(tab, row) {
+      const r = Object.assign({ id: uuid() }, row, { creato_da: D.sess, creato_il: new Date().toISOString(), modificato_da: null, modificato_il: null });
+      D[tab].push(r); log('inserita', tab, null, r); salva(tab); return r;
+    },
+    async aggiorna(tab, id, patch) {
+      const i = D[tab].findIndex((x) => x.id === id); if (i < 0) throw new Error('Non trovato');
+      const prima = D[tab][i];
+      const dopo = Object.assign({}, prima, patch);
+      if (tab !== 'profili') { dopo.modificato_da = D.sess; dopo.modificato_il = new Date().toISOString(); }
+      D[tab][i] = dopo; log('modificata', tab, prima, dopo); salva(tab); return dopo;
+    },
+    async elimina(tab, id) {
+      const i = D[tab].findIndex((x) => x.id === id); if (i < 0) return;
+      const prima = D[tab][i]; D[tab].splice(i, 1); log('cancellata', tab, prima, null); salva(tab);
+    },
+    async salvaAssetto(data, servizio, gruppo, valore) {
+      const i = D.assetti.findIndex((x) => x.data === data && x.servizio === servizio && x.gruppo === gruppo);
+      const r = { data, servizio, gruppo, valore, modificato_da: D.sess, modificato_il: new Date().toISOString() };
+      const prima = i >= 0 ? D.assetti[i] : null;
+      if (i >= 0) D.assetti[i] = r; else D.assetti.push(r);
+      log(prima ? 'modificata' : 'inserita', 'assetti', prima, r); salva('assetti');
+    },
+    ascolta(cb) { ascoltatore = cb; }
+  };
+}
+
+const DB = PROVA ? creaProva() : creaSupabase();
+
+/* ---------------------------------------------------------------------
+   STATO
+   --------------------------------------------------------------------- */
+const S = {
+  utente: null, profilo: null, profili: {},
+  pren: [], assetti: [], agenda: [], storico: [],
+  zoom: false, mese: null, giornoAgenda: null, filtroStorico: '',
+  sheet: null           // contenuto del foglio aperto
+};
+const isAdmin = () => S.profilo && S.profilo.ruolo === 'admin' && S.profilo.stato === 'attivo';
+const nomeUtente = (id) => (id && S.profili[id] ? S.profili[id].nome : (id ? 'utente sconosciuto' : '—'));
+
+async function caricaDati() {
+  const da = oggiIso(), a = iso(piuGiorni(new Date(), GIORNI_AVANTI));
+  const daAgenda = iso(piuGiorni(new Date(), -40));
+  const [pren, ass, ag, prof] = await Promise.all([
+    DB.leggi('prenotazioni', { da, a }), DB.leggi('assetti', { da, a }), DB.leggi('agenda', { da: daAgenda }), DB.leggi('profili')
+  ]);
+  S.pren = pren; S.assetti = ass; S.agenda = ag;
+  S.profili = {}; prof.forEach((p) => { S.profili[p.id] = p; });
+  if (S.utente) S.profilo = S.profili[S.utente.id] || S.profilo;
+}
+let ricaricaTimer = null;
+function ricaricaPresto() {
+  clearTimeout(ricaricaTimer);
+  ricaricaTimer = setTimeout(async () => {
+    try { await caricaDati(); render(true); } catch (e) { console.warn(e); }
+  }, 250);
+}
+
+const assettiDi = (data, serv) => { const m = {}; S.assetti.filter((a) => a.data === data && a.servizio === serv).forEach((a) => { m[a.gruppo] = a.valore; }); return m; };
+const prenDi = (data, serv) => S.pren.filter((p) => p.data === data && p.servizio === serv);
+
+/* ---------------------------------------------------------------------
+   NAVIGAZIONE
+   --------------------------------------------------------------------- */
+function rotta() {
+  const h = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  if (h[0] === 's' && h[1] && SERV[h[2]]) return { v: 'mappa', data: h[1], serv: h[2] };
+  if (h[0] === 'agenda') return { v: 'agenda', data: h[1] };
+  if (h[0] === 'utenti') return { v: 'utenti' };
+  if (h[0] === 'storico') return { v: 'storico' };
+  return { v: 'home' };
+}
+const vai = (h) => { if (location.hash === h) render(); else location.hash = h; };
+function indietro() { if (history.length > 1 && rotta().v !== 'home') history.back(); else vai('#/'); }
+
+/* foglio dal basso: il tasto "indietro" del telefono lo chiude */
+let sheetAperto = false;
+function apriSheet() {
+  if (!sheetAperto) { history.pushState({ sheet: 1 }, '', location.href); sheetAperto = true; }
+  $('#sheet').classList.remove('hidden'); $('#sheet-bg').classList.remove('hidden');
+  renderSheet();
+}
+function nascondiSheet() { S.sheet = null; $('#sheet').classList.add('hidden'); $('#sheet-bg').classList.add('hidden'); }
+function chiudiSheet() {
+  nascondiSheet();
+  if (sheetAperto) { sheetAperto = false; history.back(); }
+}
+window.addEventListener('popstate', () => { if (sheetAperto) { sheetAperto = false; nascondiSheet(); } });
+window.addEventListener('hashchange', () => { if (sheetAperto) { sheetAperto = false; nascondiSheet(); } render(); });
+
+function chiedi(msg, siTesto = 'Sì', rosso = false) {
+  return new Promise((res) => {
+    const prec = S.sheet;
+    S.sheet = { tipo: 'conferma', msg, siTesto, rosso, res: (v) => { S.sheet = prec; if (prec) renderSheet(); else chiudiSheet(); res(v); } };
+    apriSheet();
+  });
+}
+
+/* ---------------------------------------------------------------------
+   RENDER PRINCIPALE
+   --------------------------------------------------------------------- */
+const BANNER_PROVA = '<div class="prova">MODALITÀ PROVA · i dati restano solo su questo dispositivo</div>';
+function barra(titolo, sotto, conIndietro) {
+  return `<div class="top">${conIndietro ? '<button class="ico" data-a="indietro" aria-label="Indietro">←</button>' : ''}
+    <h1 class="${conIndietro ? '' : 'logo'}">${titolo}${sotto ? `<small>${sotto}</small>` : ''}</h1></div>${PROVA ? BANNER_PROVA : ''}`;
+}
+
+function render(daRealtime) {
+  const app = $('#app');
+  if (!S.utente) { renderLogin(); return; }
+  if (!S.profilo || S.profilo.stato !== 'attivo') { renderAttesa(); return; }
+  const r = rotta();
+  const y = window.scrollY;
+  const mw = document.querySelector('.mapwrap'), mx = mw ? mw.scrollLeft : 0;
+  if (r.v === 'mappa') app.innerHTML = vistaMappa(r);
+  else if (r.v === 'agenda') app.innerHTML = vistaAgenda(r);
+  else if (r.v === 'utenti' && isAdmin()) app.innerHTML = vistaUtenti();
+  else if (r.v === 'storico' && isAdmin()) { app.innerHTML = vistaStorico(); if (!daRealtime) caricaStorico(); }
+  else app.innerHTML = vistaHome();
+  if (daRealtime) { window.scrollTo(0, y); const m2 = document.querySelector('.mapwrap'); if (m2) m2.scrollLeft = mx; } else window.scrollTo(0, 0);
+  if (daRealtime && sheetAperto && S.sheet && S.sheet.tipo === 'tavolo') renderSheet();
+}
+
+/* ---------- HOME: elenco dei giorni ---------- */
+function vistaHome() {
+  const oggi = new Date();
+  let h = barra('Baita Santa Lucia', `Prenotazioni · ${esc(S.profilo.nome)}`);
+  h += '<main><div class="menu">';
+  h += '<button data-a="vai" data-h="#/agenda">📅 Agenda</button>';
+  if (isAdmin()) h += '<button data-a="vai" data-h="#/utenti">👥 Utenti</button><button data-a="vai" data-h="#/storico">🕘 Storico</button>';
+  h += '<button data-a="esci">⎋ Esci</button></div>';
+  for (let i = 0; i <= GIORNI_AVANTI; i++) {
+    const d = iso(piuGiorni(oggi, i));
+    h += `<div class="giorno ${i === 0 ? 'oggi' : ''}"><h2>${etichettaData(d)} <span>${i === 0 ? 'oggi' : i === 1 ? 'domani' : ''}</span></h2><div class="servizi">`;
+    for (const s of ['pranzo', 'cena']) {
+      const p = prenDi(d, s), cop = p.reduce((a, x) => a + (+x.ospiti || 0), 0), seg = p.reduce((a, x) => a + (+x.seggioloni || 0), 0);
+      h += `<button class="servizio ${s}" data-a="vai" data-h="#/s/${d}/${s}"><b>${SERV[s]}</b>
+        <small>${p.length ? `${cop} coperti${seg ? ` + ${seg} segg.` : ''} · ${p.length} pren.` : 'nessuna prenotazione'}</small>${p.filter(inRitardo).length ? `<span class="ritardi">⏰ ${p.filter(inRitardo).length} non arrivati</span>` : ''}</button>`;
+    }
+    h += '</div>';
+    const note = S.agenda.filter((n) => n.data === d);
+    if (note.length) h += `<div class="agnota" data-a="vai" data-h="#/agenda/${d}">📒 In agenda: ${note.map((n) => esc(n.nome) + (n.ospiti ? ' x' + n.ospiti : '')).join(', ')}</div>`;
+    h += '</div>';
+  }
+  return h + '</main>';
+}
+
+/* ---------- PIANTINA ---------- */
+function vistaMappa(r) {
+  const { data, serv } = r;
+  const unita = calcolaUnita(assettiDi(data, serv));
+  const pren = prenDi(data, serv);
+  const ids = new Set(unita.map((u) => u.id));
+  const orfane = pren.filter((p) => !ids.has(p.tavolo));
+  const cop = pren.reduce((a, x) => a + (+x.ospiti || 0), 0), seg = pren.reduce((a, x) => a + (+x.seggioloni || 0), 0);
+  const altro = serv === 'pranzo' ? 'cena' : 'pranzo';
+
+  let h = barra(etichettaData(data), SERV[serv], true) + '<main>';
+  h += `<div class="mapbar"><div class="tot"><b>${cop}</b> coperti${seg ? ` + ${seg} segg.` : ''} · ${pren.length} prenotazioni</div>
+    <button class="pill" data-a="vai" data-h="#/s/${data}/${altro}">Vai a ${SERV[altro]}</button>
+    <button class="pill" data-a="zoom">${S.zoom ? '🔍 −' : '🔍 +'}</button></div>`;
+
+  const note = S.agenda.filter((n) => n.data === data && (!n.servizio || n.servizio === serv));
+  if (note.length) {
+    h += `<div class="avviso giallo">📒 <b>Dall'agenda per questo ${SERV[serv].toLowerCase()}:</b><br>${note.map((n) => `• ${esc(n.nome)}${n.ospiti ? ' x' + n.ospiti : ''}${n.orario ? ' ' + esc(n.orario) : ''}${n.telefono ? ' · ' + esc(n.telefono) : ''}${n.note ? ' · ' + esc(n.note) : ''}`).join('<br>')}<br><small>Tocca un tavolo per inserirle nella piantina.</small></div>`;
+  }
+  if (orfane.length) {
+    h += `<div class="avviso">⚠️ <b>${orfane.length} prenotazion${orfane.length > 1 ? 'i' : 'e'} senza tavolo</b> (l'assetto dei tavoli è cambiato):<br>`;
+    h += orfane.map((p) => `• x${p.ospiti} ${esc(p.nome)} ${esc(p.orario || '')} (era al ${esc(nomeUnita(p.tavolo))}) <button class="btn small" data-a="modpren" data-id="${p.id}">Sposta</button>`).join('<br>');
+    h += '</div>';
+  }
+
+  h += `<div class="mapwrap"><div class="map ${S.zoom ? 'zoom' : ''}">`;
+  h += '<div class="titmappa">BAITA SANTA LUCIA</div>';
+  const pc = (q) => `left:${(q[0] / 1080) * 100}%;top:${(q[1] / 1500) * 100}%;width:${(q[2] / 1080) * 100}%;height:${(q[3] / 1500) * 100}%`;
+  for (const m of MURI) h += `<div class="muro" style="${pc(m)}"></div>`;
+  for (const u of unita) {
+    const pp = pren.filter((p) => p.tavolo === u.id).sort(ordinaOrario);
+    const tot = pp.reduce((a, x) => a + (+x.ospiti || 0), 0);
+    const troppi = pp.some((p) => p.ospiti > u.cap);
+    const ritardo = pp.some(inRitardo);
+    const cls = ['box', u.tipo === 'unito' ? 'unito' : '', pp.length ? 'pren' : '', troppi ? 'troppi' : '', ritardo ? 'ritardo' : ''].join(' ');
+    if (u.tipo === 'unito') for (let i = 1; i < u.rects.length; i++) h += `<div class="ponte ${pp.length ? 'pren' : ''}" style="${pc(ponte(u.rects[i - 1], u.rects[i]))}"></div>`;
+    const princ = u.rects.reduce((bi, rc, i, a) => (rc[2] * rc[3] > a[bi][2] * a[bi][3] ? i : bi), 0);
+    u.rects.forEach((rc, i) => {
+      h += `<div class="${cls}" style="${pc(rc)}" data-a="tavolo" data-id="${u.id}">`;
+      if (i === princ) {
+        h += `<div class="righe"><span class="cap">${tot ? tot + '/' : 'max '}${u.cap}</span>`;
+        const max = rc[3] > 200 ? 5 : rc[3] > 140 ? 3 : 2;
+        pp.slice(0, max).forEach((p) => {
+          h += `<div class="riga ${p.arrivato_il ? 'arr' : ''}">${p.arrivato_il ? '✓' : inRitardo(p) ? '⏰' : ''}<b>x${p.ospiti}</b> ${esc(p.nome)} ${p.orario ? esc(p.orario) : ''}${p.seggioloni ? ' +' + p.seggioloni + 'S' : ''}</div>`;
+        });
+        if (pp.length > max) h += `<div class="piu">+${pp.length - max} altre…</div>`;
+        h += '</div>';
+      }
+      h += `<div class="nome">${esc(i === princ ? u.nome : '↔')}</div></div>`;
+    });
+  }
+  h += '</div></div>';
+  h += `<div class="legenda"><span><i style="background:var(--tav)"></i>libero</span><span><i style="background:var(--pren)"></i>prenotato</span>
+    <span><i style="background:var(--unito)"></i>tavoli uniti</span><span><i style="background:var(--pieno)"></i>più ospiti dei posti</span><span><i style="background:#fff;border:2px solid #ff1a1a"></i>non ancora arrivati</span><span>✓ arrivati · S = seggiolone</span></div>`;
+
+  h += '<h3 style="margin:16px 4px 4px">Elenco per orario</h3>';
+  if (!pren.length) h += '<div class="vuoto">Nessuna prenotazione. Tocca un tavolo sulla piantina per inserirne una.</div>';
+  pren.slice().sort(ordinaOrario).forEach((p) => { h += cardPren(p, true); });
+  return h + '</main>';
+}
+
+function cardPren(p, conTavolo) {
+  const tel = p.telefono ? p.telefono.replace(/[^\d+]/g, '') : '';
+  const rit = inRitardo(p);
+  return `<div class="card ${rit ? 'ritardo' : ''} ${p.arrivato_il ? 'arrivata' : ''}"><div class="t">x${p.ospiti} · ${esc(p.nome)}${p.orario ? ' · ' + esc(p.orario) : ''}${conTavolo ? ` <span class="badge">${esc(nomeUnita(p.tavolo))}</span>` : ''}</div>
+    ${p.arrivato_il ? `<div class="stato ok">✓ Arrivati alle ${quando(p.arrivato_il).split(' alle ')[1]}</div>` : rit ? '<div class="stato no">⏰ Non ancora arrivati</div>' : ''}
+    ${p.telefono ? `<a class="chiama" href="tel:${esc(tel)}">📞 Chiama ${esc(p.telefono)}</a>` : ''}
+    <div class="m">${p.seggioloni ? p.seggioloni + ' seggiolon' + (p.seggioloni > 1 ? 'i' : 'e') + ' · ' : ''}${p.note ? '📝 ' + esc(p.note) : ''}</div>
+    <div class="m">Inserita da <b>${esc(nomeUtente(p.creato_da))}</b> il ${quando(p.creato_il)}${p.modificato_da ? ` · modificata da <b>${esc(nomeUtente(p.modificato_da))}</b> il ${quando(p.modificato_il)}` : ''}</div>
+    <div class="a">${p.arrivato_il ? `<button class="btn small sec" data-a="arrivo" data-id="${p.id}" data-v="0">Annulla arrivo</button>` : `<button class="btn small verde" data-a="arrivo" data-id="${p.id}" data-v="1">✓ Arrivati</button>`}<button class="btn small sec" data-a="modpren" data-id="${p.id}">Modifica</button><button class="btn small rosso" data-a="delpren" data-id="${p.id}">Elimina</button></div></div>`;
+}
+
+/* ---------- FOGLIO (tavolo, modulo, conferma) ---------- */
+function renderSheet() {
+  const sh = $('#sheet'), s = S.sheet;
+  if (!s) return;
+  let h = '<div class="maniglia"></div>';
+  if (s.tipo === 'conferma') {
+    h += `<h3>${esc(s.msg)}</h3><div class="azioni"><button class="btn sec" data-a="conf-no">Annulla</button><button class="btn ${s.rosso ? 'rosso' : ''}" data-a="conf-si">${esc(s.siTesto)}</button></div>`;
+  } else if (s.tipo === 'tavolo') {
+    const unita = calcolaUnita(assettiDi(s.data, s.serv));
+    const u = unita.find((x) => x.id === s.id);
+    if (!u) { chiudiSheet(); return; }
+    const g = GRUPPI.find((x) => x.id === u.gruppo);
+    const pp = prenDi(s.data, s.serv).filter((p) => p.tavolo === u.id).sort(ordinaOrario);
+    h += `<h3>Tavolo ${esc(u.nome)}</h3><div class="sub">${etichettaData(s.data)} · ${SERV[s.serv]} · max indicativo ${u.cap} persone</div>`;
+    const opz = opzioniGruppo(g);
+    if (opz.length > 1) {
+      const att = chiaveOpz(normalizza(g, assettiDi(s.data, s.serv)[g.id]));
+      h += `<label>Assetto tavoli (${esc(g.nome)})</label><select data-a="assetto" data-g="${g.id}">`;
+      opz.forEach((o) => { const k = chiaveOpz(o); h += `<option value='${esc(k)}' ${k === att ? 'selected' : ''}>${esc(etichettaOpz(g, o))}</option>`; });
+      h += '</select>';
+    }
+    h += `<h4 style="margin:14px 0 4px">Prenotazioni (${pp.length})</h4>`;
+    if (!pp.length) h += '<div class="vuoto">Tavolo libero.</div>';
+    pp.forEach((p) => { h += cardPren(p, false); });
+    h += `<button class="btn full" data-a="nuovapren">+ Nuova prenotazione</button><button class="btn full sec" data-a="chiudi">Chiudi</button>`;
+  } else if (s.tipo === 'formpren') {
+    const p = s.p, unita = calcolaUnita(assettiDi(p.data, p.servizio));
+    const orari = p.servizio === 'pranzo' ? ['12:00', '12:30', '13:00', '13:30', '14:00'] : ['19:00', '19:30', '20:00', '20:30', '21:00'];
+    h += `<h3>${p.id ? 'Modifica prenotazione' : 'Nuova prenotazione'}</h3><div class="sub">${etichettaData(p.data)} · ${SERV[p.servizio]}</div>
+      <label>Nome *</label><input id="f-nome" value="${esc(p.nome || '')}" autocomplete="off" placeholder="es. Luciano">
+      <div class="riga2"><div><label>Ospiti *</label><div class="stepper"><button data-a="step" data-f="f-ospiti" data-d="-1">−</button><input id="f-ospiti" type="number" inputmode="numeric" min="1" value="${p.ospiti || 2}"><button data-a="step" data-f="f-ospiti" data-d="1">+</button></div></div>
+      <div><label>Seggioloni</label><div class="stepper"><button data-a="step" data-f="f-segg" data-d="-1">−</button><input id="f-segg" type="number" inputmode="numeric" min="0" value="${p.seggioloni || 0}"><button data-a="step" data-f="f-segg" data-d="1">+</button></div></div></div>
+      <label>Orario</label><input id="f-orario" type="time" step="300" value="${esc(p.orario || '')}">
+      <div class="chips">${orari.map((o) => `<button data-a="ora" data-o="${o}" class="${p.orario === o ? 'on' : ''}">${o}</button>`).join('')}</div>
+      <label>Telefono</label><input id="f-tel" type="tel" inputmode="tel" value="${esc(p.telefono || '')}" placeholder="es. 339 1234567">
+      <label>Tavolo</label><select id="f-tav">${unita.some((u) => u.id === p.tavolo) ? '' : '<option value="" selected>— scegli un tavolo —</option>'}${unita.map((u) => `<option value="${u.id}" ${u.id === p.tavolo ? 'selected' : ''}>${esc(u.nome)} (max ${u.cap})</option>`).join('')}</select>
+      <label>Note</label><textarea id="f-note" placeholder="allergie, compleanno, cane…">${esc(p.note || '')}</textarea>
+      <div class="err" id="f-err"></div>
+      <div class="azioni"><button class="btn sec" data-a="annullaform">Annulla</button><button class="btn" data-a="salvapren">Salva</button></div>`;
+  } else if (s.tipo === 'formnota') {
+    const n = s.n;
+    h += `<h3>${n.id ? 'Modifica nota' : 'Nuova nota in agenda'}</h3>
+      <label>Giorno *</label><input id="n-data" type="date" value="${esc(n.data)}">
+      <label>Nome *</label><input id="n-nome" value="${esc(n.nome || '')}" autocomplete="off">
+      <div class="riga2"><div><label>Ospiti</label><div class="stepper"><button data-a="step" data-f="n-ospiti" data-d="-1">−</button><input id="n-ospiti" type="number" inputmode="numeric" min="1" value="${n.ospiti || ''}"><button data-a="step" data-f="n-ospiti" data-d="1">+</button></div></div>
+      <div><label>Servizio</label><select id="n-serv"><option value="">—</option><option value="pranzo" ${n.servizio === 'pranzo' ? 'selected' : ''}>Pranzo</option><option value="cena" ${n.servizio === 'cena' ? 'selected' : ''}>Cena</option></select></div></div>
+      <label>Orario</label><input id="n-orario" type="time" step="300" value="${esc(n.orario || '')}">
+      <label>Telefono</label><input id="n-tel" type="tel" inputmode="tel" value="${esc(n.telefono || '')}">
+      <label>Note</label><textarea id="n-note">${esc(n.note || '')}</textarea>
+      <div class="err" id="n-err"></div>
+      <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn" data-a="salvanota">Salva</button></div>`;
+  }
+  sh.innerHTML = h;
+}
+
+/* ---------- AGENDA (calendario annuale) ---------- */
+function linkGoogle(n) {
+  const d = n.data.replace(/-/g, '');
+  let dates;
+  if (n.orario) {
+    const [hh, mm] = n.orario.split(':').map(Number);
+    dates = `${d}T${pad(hh)}${pad(mm)}00/${d}T${pad(Math.min(hh + 2, 23))}${pad(mm)}00`;
+  } else dates = `${d}/${iso(piuGiorni(daIso(n.data), 1)).replace(/-/g, '')}`;
+  const titolo = `${n.nome}${n.ospiti ? ' x' + n.ospiti : ''}${n.servizio ? ' - ' + SERV[n.servizio] : ''}`;
+  const det = [n.telefono ? 'Tel: ' + n.telefono : '', n.note || '', 'Inserita da ' + nomeUtente(n.creato_da) + ' (app Baita Santa Lucia)'].filter(Boolean).join('\n');
+  return 'https://calendar.google.com/calendar/render?action=TEMPLATE&ctz=Europe/Rome&text=' + encodeURIComponent(titolo) + '&dates=' + dates + '&details=' + encodeURIComponent(det);
+}
+function vistaAgenda(r) {
+  const oggi = oggiIso();
+  if (r.data) S.giornoAgenda = r.data;
+  if (!S.giornoAgenda) S.giornoAgenda = oggi;
+  if (!S.mese) { const d = daIso(S.giornoAgenda); S.mese = new Date(d.getFullYear(), d.getMonth(), 1); }
+  const m = S.mese, primo = new Date(m.getFullYear(), m.getMonth(), 1);
+  const giorniMese = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  const vuoti = (primo.getDay() + 6) % 7;  // la settimana parte da lunedì
+  let h = barra('Agenda', 'prenotazioni per i giorni più avanti', true) + '<main><div class="cal">';
+  h += `<div class="calhead"><button class="pill" data-a="mese" data-d="-1">‹</button><b>${MESI[m.getMonth()]} ${m.getFullYear()}</b><button class="pill" data-a="mese" data-d="1">›</button></div><div class="calgrid">`;
+  ['Lu', 'Ma', 'Me', 'Gi', 'Ve', 'Sa', 'Do'].forEach((d) => { h += `<div class="dow">${d}</div>`; });
+  for (let i = 0; i < vuoti; i++) h += '<button class="cday fuori"></button>';
+  for (let g = 1; g <= giorniMese; g++) {
+    const d = iso(new Date(m.getFullYear(), m.getMonth(), g));
+    const n = S.agenda.filter((x) => x.data === d).length;
+    h += `<button class="cday ${d === oggi ? 'oggi' : ''} ${d === S.giornoAgenda ? 'sel' : ''} ${d < oggi ? 'passato' : ''}" data-a="giornoag" data-d="${d}">${g}${n ? `<span class="pt">${n}</span>` : ''}</button>`;
+  }
+  h += '</div></div>';
+  const d = S.giornoAgenda;
+  h += `<h3 style="margin:16px 4px 6px">${etichettaData(d, true)}</h3>`;
+  const fine = iso(piuGiorni(new Date(), GIORNI_AVANTI));
+  if (d >= oggi && d <= fine) h += `<div class="servizi" style="margin-bottom:8px"><button class="servizio" data-a="vai" data-h="#/s/${d}/pranzo"><b>Piantina pranzo</b></button><button class="servizio cena" data-a="vai" data-h="#/s/${d}/cena"><b>Piantina cena</b></button></div>`;
+  const note = S.agenda.filter((x) => x.data === d).sort(ordinaOrario);
+  if (!note.length) h += '<div class="vuoto">Nessuna nota per questo giorno.</div>';
+  note.forEach((n) => {
+    h += `<div class="card"><div class="t">${esc(n.nome)}${n.ospiti ? ' x' + n.ospiti : ''}${n.servizio ? ' · ' + SERV[n.servizio] : ''}${n.orario ? ' · ' + esc(n.orario) : ''}</div>
+      ${n.telefono ? `<a class="chiama" href="tel:${esc(n.telefono.replace(/[^\d+]/g, ''))}">📞 Chiama ${esc(n.telefono)}</a>` : ''}<div class="m">${n.note ? '📝 ' + esc(n.note) : ''}</div>
+      <div class="m">Scritta da <b>${esc(nomeUtente(n.creato_da))}</b> il ${quando(n.creato_il)}${n.modificato_da ? ` · modificata da <b>${esc(nomeUtente(n.modificato_da))}</b>` : ''}</div>
+      <div class="a"><a class="btn small sec" href="${linkGoogle(n)}" target="_blank" rel="noopener">＋ Google Calendar</a><button class="btn small sec" data-a="modnota" data-id="${n.id}">Modifica</button><button class="btn small rosso" data-a="delnota" data-id="${n.id}">Elimina</button></div></div>`;
+  });
+  h += '<button class="btn full" data-a="nuovanota">+ Nuova nota per questo giorno</button></main>';
+  return h;
+}
+
+/* ---------- UTENTI (solo admin) ---------- */
+function vistaUtenti() {
+  let h = barra('Utenti', 'chi può usare l\'app', true) + '<main>';
+  h += '<div class="avviso giallo">Per aggiungere qualcuno (tua sorella, il cameriere): installa l\'app sul suo telefono, premi <b>Registrati</b> con la sua mail e una password. Poi lo approvi qui sotto.</div>';
+  const peso = (p) => (p.stato === 'in_attesa' ? 0 : 1);
+  const lista = Object.values(S.profili).sort((a, b) => peso(a) - peso(b) || a.nome.localeCompare(b.nome));
+  lista.forEach((p) => {
+    const io = p.id === S.utente.id;
+    h += `<div class="card"><div class="t">${esc(p.nome)} ${p.ruolo === 'admin' ? '<span class="badge admin">admin</span>' : '<span class="badge">utente</span>'}
+      ${p.stato === 'in_attesa' ? '<span class="badge attesa">da approvare</span>' : p.stato === 'disattivato' ? '<span class="badge off">disattivato</span>' : ''}${io ? ' <span class="badge">sei tu</span>' : ''}</div>
+      <div class="m">${esc(p.email || '')}</div>`;
+    if (!io) {
+      h += '<div class="a">';
+      if (p.stato !== 'attivo') h += `<button class="btn small" data-a="utente" data-id="${p.id}" data-k="stato" data-v="attivo">${p.stato === 'in_attesa' ? 'Approva' : 'Riattiva'}</button>`;
+      else h += `<button class="btn small rosso" data-a="utente" data-id="${p.id}" data-k="stato" data-v="disattivato">Disattiva</button>`;
+      h += p.ruolo === 'admin' ? `<button class="btn small sec" data-a="utente" data-id="${p.id}" data-k="ruolo" data-v="utente">Rendi utente</button>`
+        : `<button class="btn small sec" data-a="utente" data-id="${p.id}" data-k="ruolo" data-v="admin">Rendi admin</button>`;
+      h += '</div>';
+    }
+    h += '</div>';
+  });
+  return h + '</main>';
+}
+
+/* ---------- STORICO (solo admin) ---------- */
+async function caricaStorico() {
+  try { S.storico = await DB.leggi('storico'); S.storico.sort((a, b) => (b.quando || '').localeCompare(a.quando || '')); }
+  catch (e) { toast(traduciErrore(e)); }
+  if (rotta().v === 'storico') $('#app').innerHTML = vistaStorico();
+}
+const CAMPI = { nome: 'nome', telefono: 'telefono', ospiti: 'ospiti', seggioloni: 'seggioloni', orario: 'orario', note: 'note', tavolo: 'tavolo', data: 'giorno', servizio: 'servizio', arrivato_il: 'arrivo' };
+function descriviStorico(s) {
+  const r = s.dopo || s.prima || {};
+  if (s.tabella === 'prenotazioni' || s.tabella === 'agenda') {
+    const cosa = s.tabella === 'agenda' ? 'nota in agenda' : 'prenotazione';
+    let t = `${s.azione} ${cosa} <b>${esc(r.nome)}</b> x${esc(r.ospiti || '?')} · ${r.tavolo ? esc(nomeUnita(r.tavolo)) + ' · ' : ''}${r.data ? breveData(r.data) : ''} ${r.servizio ? SERV[r.servizio] : ''}${r.orario ? ' ' + esc(r.orario) : ''}`;
+    if (s.azione === 'modificata' && s.prima && s.dopo) {
+      const diff = Object.keys(CAMPI).filter((k) => String(s.prima[k] ?? '') !== String(s.dopo[k] ?? ''))
+        .map((k) => { const f = (v) => (k === 'arrivato_il' ? (v ? 'arrivati alle ' + quando(v).split(' alle ')[1] : 'non arrivati') : k === 'tavolo' ? nomeUnita(v) : k === 'data' && v ? breveData(v) : v ?? '—'); return `${CAMPI[k]}: ${esc(f(s.prima[k]))} → ${esc(f(s.dopo[k]))}`; });
+      if (diff.length) t += `<br><small>${diff.join(' · ')}</small>`;
+    }
+    return t;
+  }
+  if (s.tabella === 'assetti') {
+    const g = GRUPPI.find((x) => x.id === r.gruppo);
+    return `cambiato assetto <b>${esc(g ? g.nome : r.gruppo)}</b> · ${r.data ? breveData(r.data) : ''} ${SERV[r.servizio] || ''}<br><small>${g ? esc(etichettaOpz(g, normalizza(g, s.dopo && s.dopo.valore))) : ''}</small>`;
+  }
+  if (s.tabella === 'profili') {
+    const cambi = ['stato', 'ruolo', 'nome'].filter((k) => s.prima && s.dopo && s.prima[k] !== s.dopo[k]).map((k) => `${k}: ${esc(s.prima[k])} → ${esc(s.dopo[k])}`);
+    return `modificato utente <b>${esc(r.nome)}</b> · ${cambi.join(' · ')}`;
+  }
+  return esc(s.azione + ' ' + s.tabella);
+}
+function vistaStorico() {
+  let h = barra('Storico', 'chi ha fatto cosa', true) + '<main>';
+  h += `<label>Filtra per persona</label><select data-a="filtrost"><option value="">Tutti</option>${Object.values(S.profili).map((p) => `<option value="${p.id}" ${S.filtroStorico === p.id ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select>`;
+  const lista = S.storico.filter((s) => !S.filtroStorico || s.utente === S.filtroStorico);
+  if (!lista.length) h += '<div class="vuoto" style="margin-top:10px">Nessuna azione registrata.</div>';
+  lista.forEach((s) => {
+    h += `<div class="card"><div class="m">${quando(s.quando)} · <b>${esc(s.utente_nome || nomeUtente(s.utente))}</b></div><div style="margin-top:4px">${descriviStorico(s)}</div></div>`;
+  });
+  return h + '</main>';
+}
+
+/* ---------- ACCESSO ---------- */
+let modoLogin = 'accedi';
+function renderLogin(err) {
+  const reg = modoLogin === 'registrati';
+  $('#app').innerHTML = `${PROVA ? BANNER_PROVA : ''}<div class="login">
+    <div class="marchio"><div class="logo">Baita Santa Lucia</div><small>Prenotazioni tavoli</small></div>
+    ${reg ? '<label>Nome (come comparirà nelle prenotazioni)</label><input id="l-nome" autocomplete="name">' : ''}
+    <label>Email</label><input id="l-email" type="email" autocomplete="email" inputmode="email">
+    <label>Password ${reg ? '(almeno 6 caratteri)' : ''}</label><input id="l-pw" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}">
+    <div class="err">${err ? esc(err) : ''}</div>
+    <button class="btn full" data-a="${reg ? 'registrati' : 'accedi'}">${reg ? 'Registrati' : 'Accedi'}</button>
+    <button class="link" data-a="cambialogin">${reg ? 'Hai già un account? Accedi' : 'Nuovo utente? Registrati'}</button></div>`;
+}
+function renderAttesa() {
+  const off = S.profilo && S.profilo.stato === 'disattivato';
+  $('#app').innerHTML = `${barra('Baita Santa Lucia', '')}<main><div class="avviso giallo" style="margin-top:20px">
+    ${off ? 'Il tuo account è stato <b>disattivato</b> da un amministratore.' : `Ciao <b>${esc(S.profilo ? S.profilo.nome : '')}</b>, la registrazione è andata a buon fine.<br>Ora un amministratore deve <b>approvare</b> il tuo account.`}</div>
+    <button class="btn full" data-a="riprova">Riprova</button><button class="btn full sec" data-a="esci">Esci</button></main>`;
+}
+
+/* ---------------------------------------------------------------------
+   AZIONI
+   --------------------------------------------------------------------- */
+const val = (id) => { const e = document.getElementById(id); return e ? e.value.trim() : ''; };
+
+async function avvioUtente() {
+  await caricaDati();
+  if (!S.profilo) S.profilo = S.profili[S.utente.id] || null;
+  render();
+}
+
+const AZ = {
+  indietro: () => indietro(),
+  vai: (el) => vai(el.dataset.h),
+  zoom: () => { S.zoom = !S.zoom; render(true); },
+  chiudi: () => chiudiSheet(),
+  'conf-si': () => S.sheet.res(true),
+  'conf-no': () => S.sheet.res(false),
+  cambialogin: () => { modoLogin = modoLogin === 'accedi' ? 'registrati' : 'accedi'; renderLogin(); },
+  async accedi() {
+    try { S.utente = await DB.accedi(val('l-email'), $('#l-pw').value); await avvioUtente(); }
+    catch (e) { renderLogin(traduciErrore(e)); }
+  },
+  async registrati() {
+    const nome = val('l-nome'), email = val('l-email'), pw = $('#l-pw').value;
+    if (!nome || !email || !pw) { renderLogin('Compila nome, email e password.'); return; }
+    try {
+      const u = await DB.registrati(nome, email, pw);
+      if (!u) { modoLogin = 'accedi'; renderLogin('Registrazione fatta! Controlla la mail per confermare, poi accedi.'); return; }
+      S.utente = u; await avvioUtente();
+    } catch (e) { renderLogin(traduciErrore(e)); }
+  },
+  async esci() { await DB.esci(); S.utente = null; S.profilo = null; history.replaceState(null, '', '#/'); renderLogin(); },
+  async riprova() { await avvioUtente(); },
+
+  tavolo(el) { const r = rotta(); S.sheet = { tipo: 'tavolo', data: r.data, serv: r.serv, id: el.dataset.id }; apriSheet(); },
+  nuovapren() {
+    const s = S.sheet;
+    S.sheet = { tipo: 'formpren', torna: s, p: { data: s.data, servizio: s.serv, tavolo: s.id, ospiti: 2, seggioloni: 0 } };
+    renderSheet(); setTimeout(() => { const n = $('#f-nome'); if (n) n.focus(); }, 50);
+  },
+  modpren(el) {
+    const p = S.pren.find((x) => x.id === el.dataset.id); if (!p) return;
+    const torna = S.sheet && S.sheet.tipo === 'tavolo' ? S.sheet : null;
+    S.sheet = { tipo: 'formpren', torna, p: Object.assign({}, p) };
+    apriSheet();
+  },
+  annullaform() { const t = S.sheet.torna; if (t) { S.sheet = t; renderSheet(); } else chiudiSheet(); },
+  step(el) { const i = document.getElementById(el.dataset.f); const min = +i.min || 0; i.value = Math.max(min, (+i.value || 0) + (+el.dataset.d)); },
+  ora(el) { $('#f-orario').value = el.dataset.o; document.querySelectorAll('[data-a="ora"]').forEach((b) => b.classList.toggle('on', b === el)); },
+  async salvapren(el) {
+    const p = S.sheet.p;
+    const row = { data: p.data, servizio: p.servizio, tavolo: val('f-tav'), nome: val('f-nome'), ospiti: parseInt(val('f-ospiti'), 10) || 0,
+      seggioloni: parseInt(val('f-segg'), 10) || 0, orario: val('f-orario') || null, telefono: val('f-tel') || null, note: val('f-note') || null };
+    const err = (m) => { $('#f-err').textContent = m; };
+    if (!row.nome) return err('Scrivi il nome.');
+    if (row.ospiti < 1) return err('Indica il numero di ospiti.');
+    if (!row.tavolo) return err('Scegli il tavolo.');
+    el.disabled = true;
+    try {
+      if (p.id) await DB.aggiorna('prenotazioni', p.id, row); else await DB.inserisci('prenotazioni', row);
+      await caricaDati();
+      toast(p.id ? 'Prenotazione modificata' : 'Prenotazione salvata');
+      const t = S.sheet.torna;
+      if (t) { t.id = row.tavolo; S.sheet = t; renderSheet(); } else chiudiSheet();
+      render(true);
+    } catch (e) { el.disabled = false; err(traduciErrore(e)); }
+  },
+  async arrivo(el) {
+    const p = S.pren.find((x) => x.id === el.dataset.id); if (!p) return;
+    el.disabled = true;
+    try { await DB.aggiorna('prenotazioni', p.id, { arrivato_il: el.dataset.v === '1' ? new Date().toISOString() : null }); await caricaDati(); render(true); if (S.sheet) renderSheet(); }
+    catch (e) { el.disabled = false; toast(traduciErrore(e)); }
+  },
+  async delpren(el) {
+    const p = S.pren.find((x) => x.id === el.dataset.id); if (!p) return;
+    if (!(await chiedi(`Eliminare la prenotazione di ${p.nome} (x${p.ospiti})?`, 'Elimina', true))) return;
+    try { await DB.elimina('prenotazioni', p.id); await caricaDati(); toast('Prenotazione eliminata'); render(true); if (S.sheet) renderSheet(); }
+    catch (e) { toast(traduciErrore(e)); }
+  },
+  async assetto(el) {
+    const s = S.sheet, g = GRUPPI.find((x) => x.id === el.dataset.g);
+    const nuovo = JSON.parse(el.value);
+    const ass = assettiDi(s.data, s.serv); ass[g.id] = nuovo;
+    const dopo = calcolaUnita(ass), idsDopo = new Set(dopo.map((u) => u.id));
+    // tavoli fisici occupati da un vecchio tavolo -> il nuovo tavolo che li contiene tutti (es. 3 -> 3 + N, 6A -> 6)
+    const membri = (id) => (UNIONI[id] ? id.split('+') : [id.replace(/-[AB]$/, '')]);
+    const destinazione = (id) => {
+      const m = membri(id);
+      const c = dopo.filter((u) => u.tipo !== 'meta' && m.every((x) => membri(u.id).includes(x)));
+      return c.length === 1 ? c[0].id : null;
+    };
+    const daSpostare = [], perse = [];
+    prenDi(s.data, s.serv).filter((p) => !idsDopo.has(p.tavolo)).forEach((p) => {
+      const d = destinazione(p.tavolo); if (d) daSpostare.push([p, d]); else perse.push(p);
+    });
+    if (perse.length) {
+      const ok = await chiedi(`Ci sono ${perse.length} prenotazioni su tavoli che spariscono (${perse.map((p) => p.nome).join(', ')}). Cambio lo stesso? Poi dovrai spostarle.`, 'Cambia');
+      if (!ok) { renderSheet(); return; }
+    }
+    try {
+      await DB.salvaAssetto(s.data, s.serv, g.id, nuovo);
+      for (const [p, d] of daSpostare) await DB.aggiorna('prenotazioni', p.id, { tavolo: d });
+      await caricaDati();
+      if (!idsDopo.has(s.id)) { // il tavolo aperto è cambiato: apri quello nuovo che lo contiene
+        const base = s.id.replace(/-[AB]$/, '').split('+')[0];
+        const nuovoU = dopo.find((u) => u.id === base || u.id.split('+').includes(base) || u.id === base + '-A');
+        if (nuovoU) s.id = nuovoU.id;
+      }
+      toast('Assetto aggiornato'); render(true); renderSheet();
+    } catch (e) { toast(traduciErrore(e)); renderSheet(); }
+  },
+
+  // agenda
+  mese(el) { S.mese = new Date(S.mese.getFullYear(), S.mese.getMonth() + (+el.dataset.d), 1); render(true); },
+  giornoag(el) { S.giornoAgenda = el.dataset.d; history.replaceState(null, '', '#/agenda/' + el.dataset.d); render(true); },
+  nuovanota() { S.sheet = { tipo: 'formnota', n: { data: S.giornoAgenda || oggiIso() } }; apriSheet(); },
+  modnota(el) { const n = S.agenda.find((x) => x.id === el.dataset.id); if (!n) return; S.sheet = { tipo: 'formnota', n: Object.assign({}, n) }; apriSheet(); },
+  async salvanota(el) {
+    const n = S.sheet.n;
+    const row = { data: val('n-data'), nome: val('n-nome'), ospiti: parseInt(val('n-ospiti'), 10) || null, servizio: val('n-serv') || null,
+      orario: val('n-orario') || null, telefono: val('n-tel') || null, note: val('n-note') || null };
+    if (!row.data || !row.nome) { $('#n-err').textContent = 'Servono giorno e nome.'; return; }
+    el.disabled = true;
+    try {
+      if (n.id) await DB.aggiorna('agenda', n.id, row); else await DB.inserisci('agenda', row);
+      await caricaDati(); S.giornoAgenda = row.data; const d = daIso(row.data); S.mese = new Date(d.getFullYear(), d.getMonth(), 1);
+      toast('Nota salvata'); chiudiSheet(); render(true);
+    } catch (e) { el.disabled = false; $('#n-err').textContent = traduciErrore(e); }
+  },
+  async delnota(el) {
+    const n = S.agenda.find((x) => x.id === el.dataset.id); if (!n) return;
+    if (!(await chiedi(`Eliminare la nota di ${n.nome}?`, 'Elimina', true))) return;
+    try { await DB.elimina('agenda', n.id); await caricaDati(); toast('Nota eliminata'); render(true); } catch (e) { toast(traduciErrore(e)); }
+  },
+
+  // utenti
+  async utente(el) {
+    const p = S.profili[el.dataset.id]; if (!p) return;
+    const k = el.dataset.k, v = el.dataset.v;
+    if (k === 'stato' && v === 'disattivato' && !(await chiedi(`Disattivare ${p.nome}? Non potrà più usare l'app.`, 'Disattiva', true))) return;
+    try { await DB.aggiorna('profili', p.id, { [k]: v }); await caricaDati(); toast('Fatto'); render(true); } catch (e) { toast(traduciErrore(e)); }
+  }
+};
+
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-a]');
+  if (!el || el.tagName === 'SELECT') return;
+  const f = AZ[el.dataset.a];
+  if (f) { ev.preventDefault(); f(el); }
+});
+document.addEventListener('change', (ev) => {
+  const el = ev.target;
+  if (el.dataset && el.dataset.a === 'assetto') AZ.assetto(el);
+  if (el.dataset && el.dataset.a === 'filtrost') { S.filtroStorico = el.value; $('#app').innerHTML = vistaStorico(); }
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target.id === 'l-pw') AZ[modoLogin === 'registrati' ? 'registrati' : 'accedi']();
+});
+$('#sheet-bg').addEventListener('click', () => {
+  if (S.sheet && S.sheet.tipo === 'conferma') S.sheet.res(false);
+  else if (S.sheet && S.sheet.tipo === 'tavolo') chiudiSheet();
+});
+
+// ogni 30 secondi ridisegna: i tavoli in ritardo diventano rossi anche senza toccare nulla
+setInterval(() => { if (S.utente && !document.hidden && ['mappa', 'home'].includes(rotta().v)) render(true); }, 30000);
+
+// quando l'app torna in primo piano (es. il giorno dopo) ricarica i dati
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.utente) ricaricaPresto(); });
+
+/* ---------------------------------------------------------------------
+   AVVIO
+   --------------------------------------------------------------------- */
+(async function avvio() {
+  $('#app').innerHTML = '<div class="login"><div class="marchio"><div class="logo">Baita Santa Lucia</div><small>caricamento…</small></div></div>';
+  DB.ascolta(() => { if (S.utente) ricaricaPresto(); });
+  try {
+    S.utente = await DB.sessione();
+    if (S.utente) await avvioUtente(); else renderLogin();
+  } catch (e) { renderLogin(traduciErrore(e)); }
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+
+})();
