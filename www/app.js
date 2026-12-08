@@ -400,6 +400,24 @@ function chiudiSheet() {
   if (sheetAperto) { sheetAperto = false; history.back(); }
 }
 window.addEventListener('popstate', () => { if (sheetAperto) { sheetAperto = false; nascondiSheet(); } });
+
+/* tasto "indietro" di Android (APK): chiude la finestra aperta, poi torna alla schermata precedente;
+   dalla home manda l'app in secondo piano invece di chiuderla */
+(function tastoIndietroAndroid() {
+  const CapApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+  if (!CapApp || !CapApp.addListener) return;
+  CapApp.addListener('backButton', () => {
+    const sh = S.sheet;
+    const visibile = !$('#sheet').classList.contains('hidden');
+    if (sh && visibile) {
+      if (sh.tipo === 'conferma') { sh.res(false); return; }
+      if (sh.tipo === 'formpren' && sh.torna) { AZ.annullaform(); return; }
+      chiudiSheet(); return;
+    }
+    if (S.utente && rotta().v !== 'home') { indietro(); return; }
+    if (CapApp.minimizeApp) CapApp.minimizeApp(); else CapApp.exitApp();
+  });
+})();
 window.addEventListener('hashchange', () => { if (sheetAperto) { sheetAperto = false; nascondiSheet(); } render(); });
 
 function chiedi(msg, siTesto = 'Sì', rosso = false) {
