@@ -1,2 +1,9 @@
 node_modules/
 android/
+
+# file ricreati da strumenti/prepara.sh
+firma/baita.keystore
+assets/
+www/icon-192.png
+www/icon-512.png
+www/vendor/supabase.js
