@@ -7,7 +7,7 @@
 
 const CFG = window.BAITA_CONFIG || {};
 const PROVA = !CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY;
-const GIORNI_AVANTI = 7;           // oggi + 7 giorni = "da martedì a martedì"
+const GIORNI_AVANTI = 14;          // oggi + 14 giorni = 15 giorni (due settimane avanti)
 
 /* ---------------------------------------------------------------------
    UTILITÀ
