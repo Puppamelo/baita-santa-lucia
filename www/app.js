@@ -315,6 +315,63 @@ function ricaricaPresto() {
 const assettiDi = (data, serv) => { const m = {}; S.assetti.filter((a) => a.data === data && a.servizio === serv).forEach((a) => { m[a.gruppo] = a.valore; }); return m; };
 const prenDi = (data, serv) => S.pren.filter((p) => p.data === data && p.servizio === serv);
 
+
+/* ---------- assetto automatico: torna all'origine / si ricrea ---------- */
+const gruppoDiTavolo = (t) => GRUPPI.find((g) => g.tavoli.includes(t));
+// dopo aver cancellato una prenotazione: se il suo tavolo (unito o metà) è rimasto vuoto, lo riporta com'era
+async function ripristinaAssettoSeVuoto(p) {
+  const id = p.tavolo || '';
+  const resto = prenDi(p.data, p.servizio).filter((x) => x.id !== p.id);
+  let g, v, nuovo;
+  if (UNIONI[id]) {
+    if (resto.some((x) => x.tavolo === id)) return false;
+    g = gruppoDiTavolo(id.split('+')[0]); if (!g) return false;
+    v = normalizza(g, assettiDi(p.data, p.servizio)[g.id]); if (!v.u.includes(id)) return false;
+    nuovo = { u: v.u.filter((k) => k !== id), d: v.d.slice() };
+  } else {
+    const m = id.match(/^(.+)-([AB])$/); if (!m) return false;
+    const t = m[1];
+    if (resto.some((x) => x.tavolo === t + '-A' || x.tavolo === t + '-B')) return false;
+    g = gruppoDiTavolo(t); if (!g) return false;
+    v = normalizza(g, assettiDi(p.data, p.servizio)[g.id]); if (!v.d.includes(t)) return false;
+    nuovo = { u: v.u.slice(), d: v.d.filter((x) => x !== t) };
+  }
+  if (!opzioniGruppo(g).some((o) => chiaveOpz(o) === chiaveOpz(nuovo))) return false;
+  await DB.salvaAssetto(p.data, p.servizio, g.id, nuovo);
+  return true;
+}
+// prima di ripristinare una prenotazione: se il suo tavolo non c'è più, rifà l'unione o la divisione.
+// Restituisce un avviso se non si può fare senza togliere il tavolo ad altre prenotazioni.
+async function assicuraTavolo(p, altre) {
+  const id = p.tavolo || '';
+  if (!p.data || !p.servizio) return '';
+  if (calcolaUnita(assettiDi(p.data, p.servizio)).some((u) => u.id === id)) return '';
+  let g, nuovo;
+  if (UNIONI[id]) {
+    g = gruppoDiTavolo(id.split('+')[0]); if (!g) return '';
+    const v = normalizza(g, assettiDi(p.data, p.servizio)[g.id]);
+    // tieni le unioni compatibili, togli le divisioni dei tavoli che entrano nell'unione
+    const cand = opzioniGruppo(g).filter((o) => o.u.includes(id));
+    const punteggio = (o) => o.u.filter((k) => v.u.includes(k)).length * 10 + o.d.filter((t) => v.d.includes(t)).length - o.d.filter((t) => !v.d.includes(t)).length * 5;
+    cand.sort((a, b) => punteggio(b) - punteggio(a));
+    nuovo = cand[0]; if (!nuovo) return '';
+  } else {
+    const m = id.match(/^(.+)-([AB])$/); if (!m) return '';
+    g = gruppoDiTavolo(m[1]); if (!g) return '';
+    const v = normalizza(g, assettiDi(p.data, p.servizio)[g.id]);
+    const cand = opzioniGruppo(g).filter((o) => o.d.includes(m[1]));
+    const punteggio = (o) => o.u.filter((k) => v.u.includes(k)).length * 10 + o.d.filter((t) => v.d.includes(t)).length - o.d.filter((t) => !v.d.includes(t) && t !== m[1]).length * 5;
+    cand.sort((a, b) => punteggio(b) - punteggio(a));
+    nuovo = cand[0]; if (!nuovo) return '';
+  }
+  const ass = assettiDi(p.data, p.servizio); ass[g.id] = nuovo;
+  const ids = new Set(calcolaUnita(ass).map((u) => u.id));
+  const perse = altre.filter((x) => x.data === p.data && x.servizio === p.servizio && !ids.has(x.tavolo));
+  if (perse.length) return `Attenzione: il tavolo ${nomeUnita(id)} non è disponibile (ci sono già ${perse.map((x) => x.nome).join(', ')}). Spostala tu dalla piantina.`;
+  await DB.salvaAssetto(p.data, p.servizio, g.id, { u: nuovo.u.slice(), d: nuovo.d.slice() });
+  return '';
+}
+
 /* ---------------------------------------------------------------------
    NAVIGAZIONE
    --------------------------------------------------------------------- */
@@ -759,7 +816,17 @@ const AZ = {
   async delpren(el) {
     const p = S.pren.find((x) => x.id === el.dataset.id); if (!p) return;
     if (!(await chiedi(`Eliminare la prenotazione di ${p.nome} (x${p.ospiti})?`, 'Elimina', true))) return;
-    try { await DB.elimina('prenotazioni', p.id); await caricaDati(); toast('Prenotazione eliminata'); render(true); if (S.sheet) renderSheet(); }
+    try {
+      await DB.elimina('prenotazioni', p.id);
+      let tornato = false;
+      try { tornato = await ripristinaAssettoSeVuoto(p); } catch (e) { console.warn(e); }
+      await caricaDati();
+      if (tornato && S.sheet && S.sheet.tipo === 'tavolo' && !calcolaUnita(assettiDi(S.sheet.data, S.sheet.serv)).some((u) => u.id === S.sheet.id)) {
+        const base = S.sheet.id.replace(/-[AB]$/, '').split('+')[0];
+        S.sheet.id = base;
+      }
+      toast(tornato ? 'Prenotazione eliminata · tavoli riportati come prima' : 'Prenotazione eliminata'); render(true); if (S.sheet) renderSheet();
+    }
     catch (e) { toast(traduciErrore(e)); }
   },
   async assetto(el) {
@@ -824,7 +891,16 @@ const AZ = {
     const s = (S.cestino || []).find((x) => String(x.id) === String(id)); if (!s) return;
     const r = s.prima || {};
     if (r.data && r.data < oggiIso() && !(await chiedi(`La data (${etichettaData(r.data)}) è già passata. Ripristinare lo stesso?`, 'Ripristina'))) return;
-    try { await DB.ripristina(s.id); await caricaDati(); toast(`Ripristinata: ${r.nome}`); S.cestino = null; render(); }
+    try {
+      let avviso = '';
+      if (s.tabella === 'prenotazioni' && r.data) {
+        const [ass, altre] = await Promise.all([DB.leggi('assetti', { da: r.data, a: r.data }), DB.leggi('prenotazioni', { da: r.data, a: r.data })]);
+        const salvati = S.assetti; S.assetti = ass;
+        try { avviso = await assicuraTavolo(r, altre); } finally { S.assetti = salvati; }
+      }
+      await DB.ripristina(s.id); await caricaDati(); S.cestino = null; render();
+      if (avviso) await chiedi(`Ripristinata: ${r.nome}. ${avviso}`, 'OK'); else toast(`Ripristinata: ${r.nome}`);
+    }
     catch (e) { toast(traduciErrore(e)); }
   },
 
