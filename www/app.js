@@ -333,6 +333,7 @@ async function caricaDati() {
     DB.leggi('prenotazioni', { da, a }), DB.leggi('assetti', { da, a }), DB.leggi('agenda', { da: daAgenda }), DB.leggi('profili')
   ]);
   S.pren = pren; S.assetti = ass; S.agenda = ag;
+  aggiornaAvvisiRitardi(); setTimeout(controllaRitardiWeb, 1500);
   S.profili = {}; prof.forEach((p) => { S.profili[p.id] = p; });
   if (S.utente) S.profilo = S.profili[S.utente.id] || S.profilo;
 }
@@ -403,6 +404,97 @@ async function assicuraTavolo(p, altre) {
   await DB.salvaAssetto(p.data, p.servizio, g.id, { u: nuovo.u.slice(), d: nuovo.d.slice() });
   return '';
 }
+
+
+/* ---------------------------------------------------------------------
+   AVVISI RITARDI: notifica + suono quando un cliente non è arrivato all'orario
+   - APK Android: notifiche programmate sul telefono (arrivano anche ad app chiusa)
+   - web app / iPhone: suono e avviso mentre l'app è aperta
+   --------------------------------------------------------------------- */
+const Notif = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()
+  && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications;
+const CANALE = 'ritardi-telefono';
+const idNotifica = (s) => { let h = 7; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 2000000000 + 1; };
+const momentoPren = (p) => { if (!p.data || !/^\d{1,2}:\d{2}/.test(p.orario || '')) return null; const [h, m] = p.orario.split(':').map(Number); const d = daIso(p.data); d.setHours(h, m, 0, 0); return d; };
+const testoRitardo = (p) => `${p.nome} x${p.ospiti} · ${p.tavolo ? 'Tavolo ' + nomeUnita(p.tavolo) + ' · ' : ''}${SERV[p.servizio] || ''} ore ${p.orario}: non ancora arrivati`;
+
+let notifPronte = null;
+async function preparaNotifiche() {
+  if (!Notif) return false;
+  if (notifPronte) return notifPronte;
+  notifPronte = (async () => {
+    try {
+      let perm = await Notif.checkPermissions();
+      if (perm.display !== 'granted') perm = await Notif.requestPermissions();
+      if (perm.display !== 'granted') { toast('Notifiche disattivate: abilitale nelle impostazioni del telefono per gli avvisi dei ritardi'); return false; }
+      await Notif.createChannel({ id: CANALE, name: 'Clienti in ritardo', description: 'Avviso quando un cliente prenotato non è arrivato all\'orario',
+        importance: 5, visibility: 1, sound: 'telefono.mp3', vibration: true, lights: true, lightColor: '#C62828' });
+      Notif.addListener('localNotificationActionPerformed', (a) => {
+        const x = a && a.notification && a.notification.extra;
+        if (x && x.data && x.servizio) vai(`#/s/${x.data}/${x.servizio}`);
+      });
+      return true;
+    } catch (e) { console.warn('notifiche', e); return false; }
+  })();
+  return notifPronte;
+}
+
+let programmaTimer = null;
+function aggiornaAvvisiRitardi() { clearTimeout(programmaTimer); programmaTimer = setTimeout(programmaAvvisi, 800); }
+async function programmaAvvisi() {
+  if (!Notif || !S.utente || !S.profilo || S.profilo.stato !== 'attivo') return;
+  if (!(await preparaNotifiche())) return;
+  try {
+    const ora = Date.now();
+    const voluti = [];
+    for (const p of S.pren) {
+      if (p.arrivato_il) continue;
+      const at = momentoPren(p); if (!at || at.getTime() <= ora + 5000) continue;
+      voluti.push({ id: idNotifica(p.id), title: '⏰ Cliente in ritardo', body: testoRitardo(p), largeBody: testoRitardo(p),
+        channelId: CANALE, sound: 'telefono.mp3', schedule: { at, allowWhileIdle: true },
+        extra: { pren: p.id, data: p.data, servizio: p.servizio }, autoCancel: true });
+    }
+    voluti.sort((a, b) => a.schedule.at - b.schedule.at);
+    const daProgrammare = voluti.slice(0, 400); // limite di sicurezza di Android
+    const pend = await Notif.getPending();
+    const vecchie = (pend.notifications || []).map((n) => ({ id: n.id }));
+    if (vecchie.length) await Notif.cancel({ notifications: vecchie });
+    if (daProgrammare.length) await Notif.schedule({ notifications: daProgrammare });
+  } catch (e) { console.warn('programma avvisi', e); }
+}
+// annulla subito l'avviso di una prenotazione (arrivati / cancellata)
+async function annullaAvviso(id) { if (Notif) { try { await Notif.cancel({ notifications: [{ id: idNotifica(id) }] }); } catch (e) { console.warn(e); } } }
+
+// web app (e iPhone): suona quando un cliente diventa in ritardo mentre l'app è aperta
+const suonoRitardo = new Audio('suoni/telefono.mp3');
+let audioSbloccato = false;
+const giaAvvisati = new Set();
+document.addEventListener('click', () => {
+  if (Notif || audioSbloccato) return;
+  audioSbloccato = true;
+  suonoRitardo.muted = true; suonoRitardo.play().then(() => { suonoRitardo.pause(); suonoRitardo.currentTime = 0; suonoRitardo.muted = false; }).catch(() => { suonoRitardo.muted = false; });
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+}, { capture: true });
+function controllaRitardiWeb() {
+  if (Notif || !S.utente || !S.profilo || S.profilo.stato !== 'attivo') return;
+  const nuovi = S.pren.filter((p) => inRitardo(p) && !giaAvvisati.has(p.id));
+  if (!nuovi.length) return;
+  nuovi.forEach((p) => giaAvvisati.add(p.id));
+  // all'apertura dell'app non far suonare per ritardi vecchi di più di 15 minuti
+  const recenti = nuovi.filter((p) => { const at = momentoPren(p); return at && Date.now() - at.getTime() < 15 * 60000; });
+  if (!recenti.length) return;
+  try { suonoRitardo.currentTime = 0; suonoRitardo.play().catch(() => {}); } catch (e) { /* niente */ }
+  const testo = recenti.map(testoRitardo).join('\n');
+  toast('⏰ ' + recenti.map((p) => `${p.nome} (${p.orario})`).join(', ') + ' in ritardo');
+  if ('Notification' in window && Notification.permission === 'granted') {
+    const opz = { body: testo, icon: 'icon-192.png', tag: 'ritardo-' + recenti[0].id };
+    const semplice = () => { try { new Notification('⏰ Cliente in ritardo', opz); } catch (e) { /* niente */ } };
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+      navigator.serviceWorker.getRegistration().then((r) => (r ? r.showNotification('⏰ Cliente in ritardo', opz) : semplice())).catch(semplice);
+    } else semplice();
+  }
+}
+setInterval(controllaRitardiWeb, 20000);
 
 /* ---------------------------------------------------------------------
    NAVIGAZIONE
@@ -919,7 +1011,9 @@ const AZ = {
       S.utente = u; await avvioUtente();
     } catch (e) { renderLogin(traduciErrore(e)); }
   },
-  async esci() { await DB.esci(); S.online = []; S.utente = null; S.profilo = null; history.replaceState(null, '', '#/'); renderLogin(); },
+  async esci() {
+    if (Notif) { try { const pend = await Notif.getPending(); if (pend.notifications.length) await Notif.cancel({ notifications: pend.notifications.map((n) => ({ id: n.id })) }); } catch (e) { console.warn(e); } }
+    await DB.esci(); S.online = []; S.utente = null; S.profilo = null; history.replaceState(null, '', '#/'); renderLogin(); },
   async riprova() { await avvioUtente(); },
 
   tavolo(el) { const r = rotta(); S.sheet = { tipo: 'tavolo', data: r.data, serv: r.serv, id: el.dataset.id }; apriSheet(); },

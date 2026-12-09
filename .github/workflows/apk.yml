@@ -26,6 +26,21 @@ jobs:
       - run: npx cap add android
       - run: npx capacitor-assets generate --android
       - run: npx cap sync android
+      - name: Suono dei ritardi e permesso per le notifiche all'ora esatta
+        run: |
+          mkdir -p android/app/src/main/res/raw
+          cp www/suoni/telefono.mp3 android/app/src/main/res/raw/telefono.mp3
+          python3 - <<'PYM'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          perms = ['<uses-permission android:name="android.permission.USE_EXACT_ALARM" />',
+                   '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />',
+                   '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />']
+          add = ''.join('    ' + x + '\n' for x in perms if x.split('"')[1] not in s)
+          s = s.replace('</manifest>', add + '</manifest>')
+          open(p, 'w').write(s)
+          print(s)
+          PYM
       - name: Firma fissa (così gli aggiornamenti si installano sopra la versione vecchia)
         run: |
           cat >> android/app/build.gradle <<'G'
