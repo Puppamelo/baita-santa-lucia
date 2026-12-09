@@ -7,7 +7,14 @@
 
 const CFG = window.BAITA_CONFIG || {};
 const PROVA = !CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY;
-const GIORNI_AVANTI = 14;          // oggi + 14 giorni = 15 giorni (due settimane avanti)
+// l'elenco dei giorni va da oggi allo stesso giorno del mese prossimo (es. 9 dicembre -> 9 gennaio);
+// se quel giorno non esiste (31 gennaio -> febbraio) si ferma all'ultimo giorno del mese
+function giorniAvanti() {
+  const o = new Date(); const oggi0 = new Date(o.getFullYear(), o.getMonth(), o.getDate());
+  const ultimo = new Date(o.getFullYear(), o.getMonth() + 2, 0).getDate();
+  const fine = new Date(o.getFullYear(), o.getMonth() + 1, Math.min(o.getDate(), ultimo));
+  return Math.round((fine - oggi0) / 864e5);
+}
 
 /* ---------------------------------------------------------------------
    UTILITÀ
@@ -295,7 +302,7 @@ const isAdmin = () => S.profilo && S.profilo.ruolo === 'admin' && S.profilo.stat
 const nomeUtente = (id) => (id && S.profili[id] ? S.profili[id].nome : (id ? 'utente sconosciuto' : '—'));
 
 async function caricaDati() {
-  const da = oggiIso(), a = iso(piuGiorni(new Date(), GIORNI_AVANTI));
+  const da = oggiIso(), a = iso(piuGiorni(new Date(), giorniAvanti()));
   const daAgenda = iso(piuGiorni(new Date(), -40));
   const [pren, ass, ag, prof] = await Promise.all([
     DB.leggi('prenotazioni', { da, a }), DB.leggi('assetti', { da, a }), DB.leggi('agenda', { da: daAgenda }), DB.leggi('profili')
@@ -463,7 +470,7 @@ function vistaHome() {
   if (isAdmin()) h += '<button data-a="vai" data-h="#/utenti">👥 Utenti</button><button data-a="vai" data-h="#/storico">🕘 Storico</button>';
   h += '<button data-a="vai" data-h="#/cestino">🗑 Cestino</button>';
   h += '<button data-a="esci">⎋ Esci</button></div>';
-  for (let i = 0; i <= GIORNI_AVANTI; i++) {
+  for (let i = 0; i <= giorniAvanti(); i++) {
     const d = iso(piuGiorni(oggi, i));
     h += `<div class="giorno ${i === 0 ? 'oggi' : ''}"><h2>${etichettaData(d)} <span>${i === 0 ? 'oggi' : i === 1 ? 'domani' : ''}</span></h2><div class="servizi">`;
     for (const s of ['pranzo', 'cena']) {
@@ -638,7 +645,7 @@ function vistaAgenda(r) {
   h += '</div></div>';
   const d = S.giornoAgenda;
   h += `<h3 style="margin:16px 4px 6px">${etichettaData(d, true)}</h3>`;
-  const fine = iso(piuGiorni(new Date(), GIORNI_AVANTI));
+  const fine = iso(piuGiorni(new Date(), giorniAvanti()));
   if (d >= oggi && d <= fine) h += `<div class="servizi" style="margin-bottom:8px"><button class="servizio" data-a="vai" data-h="#/s/${d}/pranzo"><b>Piantina pranzo</b></button><button class="servizio cena" data-a="vai" data-h="#/s/${d}/cena"><b>Piantina cena</b></button></div>`;
   const note = S.agenda.filter((x) => x.data === d).sort(ordinaOrario);
   if (!note.length) h += '<div class="vuoto">Nessuna nota per questo giorno.</div>';

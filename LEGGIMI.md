@@ -4,7 +4,7 @@ App per segnare le prenotazioni sulla piantina dei tavoli, condivisa in tempo re
 (tu, tua sorella, il cameriere). Un solo codice per tutto: **APK Android** + **web app** (iPhone e computer).
 
 ## Cosa fa
-- **Elenco di 15 giorni** (da oggi allo stesso giorno tra due settimane), ognuno con **Pranzo** e **Cena** e il totale dei coperti.
+- **Elenco di un mese** (da oggi allo stesso giorno del mese prossimo, es. 9 dicembre → 9 gennaio), ognuno con **Pranzo** e **Cena** e il totale dei coperti.
 - Tocchi Pranzo o Cena e si apre la **piantina**. Tocchi un tavolo e:
   - scegli l'**assetto** dal menu a tendina (intero, diviso in A/B, unito agli altri tavoli ammessi);
   - aggiungi una o più **prenotazioni** (nome, ospiti, seggioloni, orario, telefono, note): i turni sono illimitati.
@@ -12,7 +12,7 @@ App per segnare le prenotazioni sulla piantina dei tavoli, condivisa in tempo re
 - Se unisci dei tavoli, le prenotazioni già presenti passano da sole al tavolo unito. Se dividi un tavolo prenotato,
   l'app ti avvisa e ti fa **spostare** la prenotazione.
 - **Agenda** con calendario per le prenotazioni più avanti. Per ogni nota c'è il pulsante **"+ Google Calendar"**,
-  che la aggiunge al calendario della mail del ristorante. Quando quel giorno entra nei 15 giorni,
+  che la aggiunge al calendario della mail del ristorante. Quando quel giorno entra nel mese visibile,
   la nota compare sull'elenco dei giorni e sopra la piantina.
 - **Arrivi**: su ogni prenotazione c'è **✓ Arrivati**. Se è passato l'orario e nessuno l'ha premuto, il tavolo si contorna di **rosso vivo** (e in home compare "⏰ non arrivati"). Il numero di telefono è un pulsante **📞 Chiama**.
 - **Utenti**: ognuno ha il suo accesso. Su ogni prenotazione c'è scritto **chi l'ha inserita e chi l'ha modificata**.
