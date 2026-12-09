@@ -9,6 +9,7 @@ const CFG = window.BAITA_CONFIG || {};
 const PROVA = !CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY;
 // l'elenco dei giorni va da oggi allo stesso giorno del mese prossimo (es. 9 dicembre -> 9 gennaio);
 // se quel giorno non esiste (31 gennaio -> febbraio) si ferma all'ultimo giorno del mese
+let canaleOnline = null;
 function giorniAvanti() {
   const o = new Date(); const oggi0 = new Date(o.getFullYear(), o.getMonth(), o.getDate());
   const ultimo = new Date(o.getFullYear(), o.getMonth() + 2, 0).getDate();
@@ -185,7 +186,7 @@ function creaSupabase() {
     async sessione() { const { data } = await sb.auth.getSession(); return data.session ? { id: data.session.user.id, email: data.session.user.email } : null; },
     async accedi(email, pw) { const d = ok(await sb.auth.signInWithPassword({ email, password: pw })); return { id: d.user.id, email: d.user.email }; },
     async registrati(nome, email, pw) { const d = ok(await sb.auth.signUp({ email, password: pw, options: { data: { nome } } })); return d.session ? { id: d.user.id, email: d.user.email } : null; },
-    async esci() { await sb.auth.signOut(); },
+    async esci() { if (canaleOnline) { await sb.removeChannel(canaleOnline); canaleOnline = null; } await sb.auth.signOut(); },
     async leggi(tab, f = {}) {
       let q = sb.from(tab).select('*');
       if (f.da) q = q.gte('data', f.da);
@@ -199,6 +200,19 @@ function creaSupabase() {
     async salvaAssetto(data, servizio, gruppo, valore) { ok(await sb.from('assetti').upsert({ data, servizio, gruppo, valore })); },
     async cestino() { return ok(await sb.rpc('cestino')); },
     async ripristina(id) { ok(await sb.rpc('ripristina', { sid: id })); },
+    // chi è collegato adesso (Realtime Presence)
+    online(io, cb) {
+      if (canaleOnline) { sb.removeChannel(canaleOnline); canaleOnline = null; }
+      if (!io) { cb([]); return; }
+      const ch = sb.channel('baita-online', { config: { presence: { key: io.id } } });
+      ch.on('presence', { event: 'sync' }, () => {
+        const st = ch.presenceState(), out = [];
+        for (const k of Object.keys(st)) { const x = st[k][0]; if (x) out.push({ id: k, nome: x.nome }); }
+        cb(out);
+      });
+      ch.subscribe((stato) => { if (stato === 'SUBSCRIBED') ch.track({ nome: io.nome, da: new Date().toISOString() }); });
+      canaleOnline = ch;
+    },
     ascolta(cb) {
       let ch = sb.channel('baita-db');
       for (const t of ['prenotazioni', 'assetti', 'agenda', 'profili']) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t));
@@ -283,6 +297,7 @@ function creaProva() {
       const r = Object.assign({}, x.prima, { modificato_da: D.sess, modificato_il: new Date().toISOString() });
       D[x.tabella].push(r); log('ripristinata', x.tabella, null, r); salva(x.tabella);
     },
+    online(io, cb) { cb(io ? [{ id: io.id, nome: io.nome }] : []); },
     ascolta(cb) { ascoltatore = cb; }
   };
 }
@@ -294,7 +309,7 @@ const DB = PROVA ? creaProva() : creaSupabase();
    --------------------------------------------------------------------- */
 const S = {
   utente: null, profilo: null, profili: {},
-  pren: [], assetti: [], agenda: [], storico: [], cestino: null,
+  pren: [], assetti: [], agenda: [], storico: [], cestino: null, online: [],
   zoom: false, mese: null, giornoAgenda: null, filtroStorico: '',
   sheet: null           // contenuto del foglio aperto
 };
@@ -464,7 +479,8 @@ function render(daRealtime) {
 /* ---------- HOME: elenco dei giorni ---------- */
 function vistaHome() {
   const oggi = new Date();
-  let h = barra('Baita Santa Lucia', `Prenotazioni · ${esc(S.profilo.nome)}`);
+  let h = `<div class="top home"><h1 class="logo">Baita Santa Lucia</h1>
+    <div class="chi"><span class="io">👤 ${esc(S.profilo.nome)}</span><span id="online" class="online">${testoOnline()}</span></div></div>${PROVA ? BANNER_PROVA : ''}`;
   h += '<main><div class="menu">';
   h += '<button data-a="vai" data-h="#/agenda">📅 Agenda</button>';
   if (isAdmin()) h += '<button data-a="vai" data-h="#/utenti">👥 Utenti</button><button data-a="vai" data-h="#/storico">🕘 Storico</button>';
@@ -772,8 +788,16 @@ const val = (id) => { const e = document.getElementById(id); return e ? e.value.
 async function avvioUtente() {
   await caricaDati();
   if (!S.profilo) S.profilo = S.profili[S.utente.id] || null;
+  if (S.profilo && S.profilo.stato === 'attivo') {
+    try { DB.online({ id: S.utente.id, nome: S.profilo.nome }, (l) => { S.online = l; aggiornaOnline(); }); } catch (e) { console.warn(e); }
+  }
   render();
 }
+function testoOnline() {
+  const altri = (S.online || []).filter((x) => S.utente && x.id !== S.utente.id).map((x) => esc(x.nome));
+  return altri.length ? `<span class="pallino"></span>${altri.join(', ')}` : '<span class="nessuno">nessun altro online</span>';
+}
+function aggiornaOnline() { const el = document.getElementById('online'); if (el) el.innerHTML = testoOnline(); }
 
 const AZ = {
   indietro: () => indietro(),
@@ -796,7 +820,7 @@ const AZ = {
       S.utente = u; await avvioUtente();
     } catch (e) { renderLogin(traduciErrore(e)); }
   },
-  async esci() { await DB.esci(); S.utente = null; S.profilo = null; history.replaceState(null, '', '#/'); renderLogin(); },
+  async esci() { await DB.esci(); S.online = []; S.utente = null; S.profilo = null; history.replaceState(null, '', '#/'); renderLogin(); },
   async riprova() { await avvioUtente(); },
 
   tavolo(el) { const r = rotta(); S.sheet = { tipo: 'tavolo', data: r.data, serv: r.serv, id: el.dataset.id }; apriSheet(); },

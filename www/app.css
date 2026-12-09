@@ -154,3 +154,12 @@ textarea{min-height:60px}
 .chiama{display:inline-block;margin-top:8px;padding:9px 14px;border-radius:10px;background:#e8f1ea;color:var(--verde)!important;font-weight:700;text-decoration:none;font-size:15px}
 .btn.verde{background:#2e7d32}
 .ritardi{display:block;margin-top:4px;font-size:13px;font-weight:700;color:var(--rosso)}
+
+/* testata della home: nome al centro, sotto chi sono (sinistra) e chi è online (destra) */
+.top.home{flex-direction:column;align-items:stretch;gap:4px}
+.top.home h1{text-align:center;font-size:21px;flex:none}
+.top.home .chi{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px}
+.top.home .io{font-weight:600;white-space:nowrap}
+.top.home .online{text-align:right;opacity:.95;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top.home .pallino{display:inline-block;width:8px;height:8px;border-radius:50%;background:#7CFC8A;margin-right:5px;box-shadow:0 0 0 2px rgba(255,255,255,.25)}
+.top.home .nessuno{opacity:.7;font-style:italic}
