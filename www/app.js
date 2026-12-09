@@ -345,6 +345,11 @@ function ricaricaPresto() {
   }, 250);
 }
 
+const CHIUSO = '_chiuso';
+const chiusoDi = (data, serv) => S.assetti.some((a) => a.data === data && a.servizio === serv && a.gruppo === CHIUSO && a.valore && a.valore.chiuso);
+async function impostaChiusura(date, servizi, chiuso) {
+  for (const d of date) for (const sv of servizi) await DB.salvaAssetto(d, sv, CHIUSO, { chiuso });
+}
 const assettiDi = (data, serv) => { const m = {}; S.assetti.filter((a) => a.data === data && a.servizio === serv).forEach((a) => { m[a.gruppo] = a.valore; }); return m; };
 const prenDi = (data, serv) => S.pren.filter((p) => p.data === data && p.servizio === serv);
 
@@ -592,11 +597,15 @@ function vistaHome() {
   h += '<button data-a="esci">⎋ Esci</button></div>';
   for (let i = 0; i <= giorniAvanti(); i++) {
     const d = iso(piuGiorni(oggi, i));
-    h += `<div class="giorno ${i === 0 ? 'oggi' : ''}"><h2>${etichettaData(d)} <span>${i === 0 ? 'oggi' : i === 1 ? 'domani' : ''}</span></h2><div class="servizi">`;
+    const chP = chiusoDi(d, 'pranzo'), chC = chiusoDi(d, 'cena');
+    const etCh = chP && chC ? 'CHIUSO' : chP ? 'chiuso a pranzo' : chC ? 'chiuso a cena' : '';
+    h += `<div class="giorno ${i === 0 ? 'oggi' : ''} ${chP && chC ? 'chiusogiorno' : ''}"><h2><span class="tit">${etichettaData(d)}${etCh ? ` <em class="badgechiuso">${etCh}</em>` : ''}</span>
+      <span class="dx">${i === 0 ? 'oggi' : i === 1 ? 'domani' : ''}${isAdmin() ? `<button class="tre" data-a="menugiorno" data-d="${d}" aria-label="Opzioni giorno">⋮</button>` : ''}</span></h2><div class="servizi">`;
     for (const s of ['pranzo', 'cena']) {
       const p = prenDi(d, s), cop = p.reduce((a, x) => a + (+x.ospiti || 0), 0), seg = p.reduce((a, x) => a + (+x.seggioloni || 0), 0);
-      h += `<button class="servizio ${s}" data-a="vai" data-h="#/s/${d}/${s}"><b>${SERV[s]}</b>
-        <small>${p.length ? `${cop} coperti${seg ? ` + ${seg} segg.` : ''} · ${p.length} pren.` : 'nessuna prenotazione'}</small>${p.filter(inRitardo).length ? `<span class="ritardi">⏰ ${p.filter(inRitardo).length} non arrivati</span>` : ''}</button>`;
+      const ch = s === 'pranzo' ? chP : chC;
+      h += `<button class="servizio ${s} ${ch ? 'chiuso' : ''}" data-a="vai" data-h="#/s/${d}/${s}"><b>${SERV[s]}${ch ? ' · CHIUSO' : ''}</b>
+        <small>${p.length ? `${cop} coperti${seg ? ` + ${seg} segg.` : ''} · ${p.length} pren.` : ch ? 'chiuso' : 'nessuna prenotazione'}</small>${p.filter(inRitardo).length ? `<span class="ritardi">⏰ ${p.filter(inRitardo).length} non arrivati</span>` : ''}</button>`;
     }
     h += '</div>';
     const note = S.agenda.filter((n) => n.data === d);
@@ -621,6 +630,7 @@ function vistaMappa(r) {
     <button class="pill" data-a="vai" data-h="#/s/${data}/${altro}">Vai a ${SERV[altro]}</button>
     <button class="pill" data-a="zoom">${S.zoom ? '🔍 −' : '🔍 +'}</button></div>`;
 
+  if (chiusoDi(data, serv)) h += `<div class="avvisochiuso">🚫 CHIUSO · ${SERV[serv]}${isAdmin() ? ` <button class="pill" data-a="chiusura" data-d="${data}" data-s="${serv}" data-v="0">Riapri</button>` : ''}</div>`;
   const note = S.agenda.filter((n) => n.data === data && (!n.servizio || n.servizio === serv));
   if (note.length) {
     h += `<div class="avviso giallo">📒 <b>Dall'agenda per questo ${SERV[serv].toLowerCase()}:</b><br>${note.map((n) => `• ${esc(n.nome)}${n.ospiti ? ' x' + n.ospiti : ''}${n.orario ? ' ' + esc(n.orario) : ''}${n.telefono ? ' · ' + esc(n.telefono) : ''}${n.note ? ' · ' + esc(n.note) : ''}`).join('<br>')}<br><small>Tocca un tavolo per inserirle nella piantina.</small></div>`;
@@ -706,7 +716,23 @@ function renderSheet() {
   const sh = $('#sheet'), s = S.sheet;
   if (!s) return;
   let h = '<div class="maniglia"></div>';
-  if (s.tipo === 'conferma') {
+  if (s.tipo === 'menugiorno') {
+    const chP = chiusoDi(s.data, 'pranzo'), chC = chiusoDi(s.data, 'cena');
+    h += `<h3>${etichettaData(s.data, true)}</h3><div class="sub">${chP && chC ? 'Chiuso tutto il giorno' : chP ? 'Chiuso a pranzo' : chC ? 'Chiuso a cena' : 'Aperto'}</div>
+      <div class="elencoopz">
+        <button class="btn full" data-a="chiusura" data-d="${s.data}" data-s="tutto" data-v="1">🚫 Chiuso tutto il giorno</button>
+        <button class="btn full sec" data-a="chiusura" data-d="${s.data}" data-s="pranzo" data-v="1">Chiuso solo a pranzo</button>
+        <button class="btn full sec" data-a="chiusura" data-d="${s.data}" data-s="cena" data-v="1">Chiuso solo a cena</button>
+        ${chP || chC ? `<button class="btn full sec" data-a="chiusura" data-d="${s.data}" data-s="tutto" data-v="0">✅ Riapri</button>` : ''}
+        <button class="btn full sec" data-a="chiudipiu" data-d="${s.data}">📅 Chiudi più giorni…</button>
+        <button class="btn full sec" data-a="chiudi">Annulla</button></div>`;
+  } else if (s.tipo === 'chiudipiu') {
+    h += `<h3>Chiudi più giorni</h3><div class="sub">Per ferie o chiusure lunghe</div>
+      <div class="riga2"><div><label>Dal</label><input id="cp-da" type="date" value="${esc(s.da)}"></div><div><label>Al</label><input id="cp-a" type="date" value="${esc(s.a)}"></div></div>
+      <label>Cosa</label><select id="cp-cosa"><option value="tutto">Tutto il giorno</option><option value="pranzo">Solo pranzo</option><option value="cena">Solo cena</option></select>
+      <div class="azioni"><button class="btn sec" data-a="riaprpiu">Riapri questi giorni</button><button class="btn rosso" data-a="chiudipiuok">Chiudi</button></div>
+      <button class="btn full sec" style="margin-top:8px" data-a="chiudi">Annulla</button>`;
+  } else if (s.tipo === 'conferma') {
     h += `<h3>${esc(s.msg)}</h3><div class="azioni"><button class="btn sec" data-a="conf-no">Annulla</button><button class="btn ${s.rosso ? 'rosso' : ''}" data-a="conf-si">${esc(s.siTesto)}</button></div>`;
   } else if (s.tipo === 'tavolo') {
     const unita = calcolaUnita(assettiDi(s.data, s.serv));
@@ -845,6 +871,9 @@ function descriviStorico(s) {
       if (diff.length) t += `<div class="cambi"><b>Cambiato:</b><br>${diff.join('<br>')}</div>`;
     }
     return t;
+  }
+  if (s.tabella === 'assetti' && r.gruppo === CHIUSO) {
+    return `${s.dopo && s.dopo.valore && s.dopo.valore.chiuso ? '🚫 segnato <b>CHIUSO</b>' : '✅ <b>riaperto</b>'} · ${r.data ? breveData(r.data) : ''} ${SERV[r.servizio] || ''}`;
   }
   if (s.tabella === 'assetti') {
     const g = GRUPPI.find((x) => x.id === r.gruppo);
@@ -1017,8 +1046,38 @@ const AZ = {
   async riprova() { await avvioUtente(); },
 
   tavolo(el) { const r = rotta(); S.sheet = { tipo: 'tavolo', data: r.data, serv: r.serv, id: el.dataset.id }; apriSheet(); },
-  nuovapren() {
+  menugiorno(el) { S.sheet = { tipo: 'menugiorno', data: el.dataset.d }; apriSheet(); },
+  chiudipiu(el) { S.sheet = { tipo: 'chiudipiu', da: el.dataset.d, a: el.dataset.d }; renderSheet(); },
+  async chiusura(el) {
+    if (!isAdmin()) return;
+    const d = el.dataset.d, cosa = el.dataset.s, chiuso = el.dataset.v === '1';
+    const servizi = cosa === 'tutto' ? ['pranzo', 'cena'] : [cosa];
+    await AZ._applicaChiusura([d], servizi, chiuso);
+  },
+  async chiudipiuok() { await AZ._chiudiPiu(true); },
+  async riaprpiu() { await AZ._chiudiPiu(false); },
+  async _chiudiPiu(chiuso) {
+    let da = $('#cp-da').value, a = $('#cp-a').value; const cosa = $('#cp-cosa').value;
+    if (!da || !a) { toast('Scegli le due date'); return; }
+    if (da > a) { const t = da; da = a; a = t; }
+    const date = []; for (let d = daIso(da); iso(d) <= a; d = piuGiorni(d, 1)) date.push(iso(d));
+    if (date.length > 120) { toast('Massimo 120 giorni per volta'); return; }
+    await AZ._applicaChiusura(date, cosa === 'tutto' ? ['pranzo', 'cena'] : [cosa], chiuso);
+  },
+  async _applicaChiusura(date, servizi, chiuso) {
+    if (chiuso) {
+      const conPren = S.pren.filter((p) => date.includes(p.data) && servizi.includes(p.servizio));
+      if (conPren.length && !(await chiedi(`Ci sono ${conPren.length} prenotazioni in quei servizi (${conPren.map((p) => p.nome).slice(0, 5).join(', ')}${conPren.length > 5 ? '…' : ''}). Chiudere lo stesso? Le prenotazioni restano, vanno avvisati i clienti.`, 'Chiudi', true))) return;
+    }
+    try {
+      await impostaChiusura(date, servizi, chiuso);
+      await caricaDati(); chiudiSheet(); render(true);
+      toast(chiuso ? (date.length > 1 ? `Chiusi ${date.length} giorni` : 'Segnato come chiuso') : (date.length > 1 ? `Riaperti ${date.length} giorni` : 'Riaperto'));
+    } catch (e) { toast(traduciErrore(e)); }
+  },
+  async nuovapren() {
     const s = S.sheet;
+    if (chiusoDi(s.data, s.serv) && !(await chiedi(`${SERV[s.serv]} di ${etichettaData(s.data)} è segnato CHIUSO. Inserire lo stesso la prenotazione?`, 'Inserisci'))) return;
     S.sheet = { tipo: 'formpren', torna: s, p: { data: s.data, servizio: s.serv, tavolo: s.id, ospiti: 2, seggioloni: 0 } };
     renderSheet(); setTimeout(() => { const n = $('#f-nome'); if (n) n.focus(); }, 50);
   },

@@ -186,3 +186,16 @@ table.stat th:first-child,table.stat td:first-child{text-align:left}
 table.stat th{background:rgba(0,0,0,.04);font-size:12px;color:var(--grigio)}
 h3.sez{font-size:15px;margin:16px 0 4px}
 .riga2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+/* giorni chiusi */
+.giorno h2 .tit{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.giorno h2 .dx{display:flex;align-items:center;gap:4px}
+.giorno .tre{border:0;background:transparent;font-size:22px;line-height:1;padding:2px 8px;margin-right:-6px;color:var(--grigio);cursor:pointer;border-radius:8px}
+.giorno .tre:active{background:rgba(0,0,0,.08)}
+.badgechiuso{font-style:normal;font-size:12px;font-weight:700;color:#fff;background:#b3261e;border-radius:6px;padding:2px 7px;letter-spacing:.3px}
+.giorno.chiusogiorno{opacity:.75}
+.servizio.chiuso{background:repeating-linear-gradient(135deg,#f3e3e1,#f3e3e1 8px,#ead3d0 8px,#ead3d0 16px)!important;color:#7a1d17}
+.avvisochiuso{background:#b3261e;color:#fff;font-weight:700;border-radius:10px;padding:10px 12px;margin:8px 0;display:flex;justify-content:space-between;align-items:center}
+.avvisochiuso .pill{background:#fff;color:#b3261e}
+.elencoopz .btn{margin-bottom:8px}
+.giorno h2 .tit{color:inherit;font-weight:700;font-size:17px}
