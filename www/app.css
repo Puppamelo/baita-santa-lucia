@@ -171,3 +171,17 @@ textarea{min-height:60px}
 .card .cambi{margin-top:6px;padding:6px 8px;background:rgba(0,0,0,.04);border-radius:8px;font-size:13px}
 .card .canc{margin-top:6px;color:#b3261e}
 .card .passata{margin-top:8px;font-style:italic}
+
+/* statistiche */
+.statgriglia{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+.statbox{background:#fff;border:1px solid var(--bordo,#e5dcc8);border-radius:12px;padding:10px 6px;text-align:center}
+.statbox .n{font-size:24px;font-weight:700;line-height:1.1}
+.statbox .l{font-size:12px;color:var(--grigio)}
+.statbox.verde .n{color:#2e7d32}
+.statbox.rosso .n{color:#b3261e}
+table.stat{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;margin:6px 0;font-size:14px}
+table.stat th,table.stat td{padding:7px 8px;border-bottom:1px solid #eee;text-align:right}
+table.stat th:first-child,table.stat td:first-child{text-align:left}
+table.stat th{background:rgba(0,0,0,.04);font-size:12px;color:var(--grigio)}
+h3.sez{font-size:15px;margin:16px 0 4px}
+.riga2{display:grid;grid-template-columns:1fr 1fr;gap:8px}

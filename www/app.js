@@ -199,6 +199,15 @@ function creaSupabase() {
     async elimina(tab, id) { ok(await sb.from(tab).delete().eq('id', id)); },
     async salvaAssetto(data, servizio, gruppo, valore) { ok(await sb.from('assetti').upsert({ data, servizio, gruppo, valore })); },
     async cestino() { return ok(await sb.rpc('cestino')); },
+    // tutte le prenotazioni di un periodo (anche oltre le 1000 righe che Supabase dà per volta)
+    async prenotazioniPeriodo(da, a) {
+      const out = [];
+      for (let i = 0; ; i += 1000) {
+        const r = ok(await sb.from('prenotazioni').select('*').gte('data', da).lte('data', a).order('data').order('id').range(i, i + 999));
+        out.push(...r); if (r.length < 1000) break;
+      }
+      return out;
+    },
     async ripristina(id) { ok(await sb.rpc('ripristina', { sid: id })); },
     // chi è collegato adesso (Realtime Presence)
     online(io, cb) {
@@ -298,6 +307,7 @@ function creaProva() {
       D[x.tabella].push(r); log('ripristinata', x.tabella, null, r); salva(x.tabella);
     },
     online(io, cb) { cb(io ? [{ id: io.id, nome: io.nome }] : []); },
+    async prenotazioniPeriodo(da, a) { return this.leggi('prenotazioni', { da, a }); },
     ascolta(cb) { ascoltatore = cb; }
   };
 }
@@ -309,7 +319,7 @@ const DB = PROVA ? creaProva() : creaSupabase();
    --------------------------------------------------------------------- */
 const S = {
   utente: null, profilo: null, profili: {},
-  pren: [], assetti: [], agenda: [], storico: [], cestino: null, online: [],
+  pren: [], assetti: [], agenda: [], storico: [], cestino: null, online: [], stat: { per: 'mese', da: '', a: '', dati: null, elenco: false },
   zoom: false, mese: null, giornoAgenda: null, filtroStorico: '',
   sheet: null           // contenuto del foglio aperto
 };
@@ -402,6 +412,7 @@ function rotta() {
   if (h[0] === 's' && h[1] && SERV[h[2]]) return { v: 'mappa', data: h[1], serv: h[2] };
   if (h[0] === 'agenda') return { v: 'agenda', data: h[1] };
   if (h[0] === 'utenti') return { v: 'utenti' };
+  if (h[0] === 'statistiche') return { v: 'statistiche' };
   if (h[0] === 'storico') return { v: 'storico' };
   if (h[0] === 'cestino') return { v: 'cestino' };
   return { v: 'home' };
@@ -469,6 +480,7 @@ function render(daRealtime) {
   if (r.v === 'mappa') app.innerHTML = vistaMappa(r);
   else if (r.v === 'agenda') app.innerHTML = vistaAgenda(r);
   else if (r.v === 'utenti' && isAdmin()) app.innerHTML = vistaUtenti();
+  else if (r.v === 'statistiche' && isAdmin()) { app.innerHTML = vistaStatistiche(); if (!daRealtime && S.stat.dati === null) caricaStatistiche(); }
   else if (r.v === 'storico' && isAdmin()) { app.innerHTML = vistaStorico(); if (!daRealtime) caricaStorico(); }
   else if (r.v === 'cestino') { app.innerHTML = vistaCestino(); caricaCestino(); }
   else app.innerHTML = vistaHome();
@@ -483,7 +495,7 @@ function vistaHome() {
     <div class="chi"><span class="io">👤 ${esc(S.profilo.nome)}</span><span id="online" class="online">${testoOnline()}</span></div></div>${PROVA ? BANNER_PROVA : ''}`;
   h += '<main><div class="menu">';
   h += '<button data-a="vai" data-h="#/agenda">📅 Agenda</button>';
-  if (isAdmin()) h += '<button data-a="vai" data-h="#/utenti">👥 Utenti</button><button data-a="vai" data-h="#/storico">🕘 Storico</button>';
+  if (isAdmin()) h += '<button data-a="vai" data-h="#/utenti">👥 Utenti</button><button data-a="vai" data-h="#/storico">🕘 Storico</button><button data-a="vai" data-h="#/statistiche">📊 Statistiche</button>';
   h += '<button data-a="vai" data-h="#/cestino">🗑 Cestino</button>';
   h += '<button data-a="esci">⎋ Esci</button></div>';
   for (let i = 0; i <= giorniAvanti(); i++) {
@@ -590,7 +602,7 @@ function datiCompleti(r, tabella) {
   righe.push(`<div class="m">${cosa} · ${r.data ? etichettaData(r.data, true) : 'giorno —'} · ${r.servizio ? SERV[r.servizio] : 'servizio —'}${r.orario ? ' · ore ' + esc(r.orario) : ''}</div>`);
   if (tabella !== 'agenda') righe.push(`<div class="m">Tavolo: <b>${r.tavolo ? esc(nomeUnita(r.tavolo)) : '—'}</b></div>`);
   righe.push(r.telefono ? `<a class="chiama" href="tel:${esc(tel)}">📞 Chiama ${esc(r.telefono)}</a>` : '<div class="m">Telefono: —</div>');
-  if (tabella !== 'agenda') righe.push(`<div class="m">Seggioloni: ${+r.seggioloni || 0}</div>`);
+  if (tabella !== 'agenda' && +r.seggioloni > 0) righe.push(`<div class="m">Seggioloni: ${+r.seggioloni}</div>`);
   righe.push(`<div class="m">Note: ${r.note ? '📝 ' + esc(r.note) : '—'}</div>`);
   if (r.arrivato_il) righe.push(`<div class="m">✓ Arrivati alle ${quando(r.arrivato_il).split(' alle ')[1]}</div>`);
   if (r.creato_il) righe.push(`<div class="m">Inserita da <b>${esc(nomeUtente(r.creato_da))}</b> il ${quando(r.creato_il)}${r.modificato_da ? ` · modificata da <b>${esc(nomeUtente(r.modificato_da))}</b> il ${quando(r.modificato_il)}` : ''}</div>`);
@@ -760,6 +772,73 @@ function vistaStorico() {
   lista.forEach((s) => {
     h += `<div class="card"><div class="m">${quando(s.quando)} · <b>${esc(s.utente_nome || nomeUtente(s.utente))}</b></div><div style="margin-top:4px">${descriviStorico(s)}</div></div>`;
   });
+  return h + '</main>';
+}
+
+/* ---------- STATISTICHE (solo admin) ---------- */
+const PERIODI = { settimana: 'Questa settimana', settimanascorsa: 'Settimana scorsa', mese: 'Questo mese', mesescorso: 'Mese scorso', anno: "Quest'anno", annoscorso: 'Anno scorso', libero: 'Scegli le date' };
+function intervalloPeriodo(per) {
+  const o = new Date(), lun = piuGiorni(o, -((o.getDay() + 6) % 7));
+  switch (per) {
+    case 'settimana': return [iso(lun), iso(piuGiorni(lun, 6))];
+    case 'settimanascorsa': return [iso(piuGiorni(lun, -7)), iso(piuGiorni(lun, -1))];
+    case 'mese': return [iso(new Date(o.getFullYear(), o.getMonth(), 1)), iso(new Date(o.getFullYear(), o.getMonth() + 1, 0))];
+    case 'mesescorso': return [iso(new Date(o.getFullYear(), o.getMonth() - 1, 1)), iso(new Date(o.getFullYear(), o.getMonth(), 0))];
+    case 'anno': return [`${o.getFullYear()}-01-01`, `${o.getFullYear()}-12-31`];
+    case 'annoscorso': return [`${o.getFullYear() - 1}-01-01`, `${o.getFullYear() - 1}-12-31`];
+    default: return [S.stat.da || oggiIso(), S.stat.a || oggiIso()];
+  }
+}
+async function caricaStatistiche() {
+  const [da, a] = intervalloPeriodo(S.stat.per);
+  S.stat.da = da; S.stat.a = a; S.stat.dati = null;
+  if (rotta().v === 'statistiche') $('#app').innerHTML = vistaStatistiche();
+  try { S.stat.dati = await DB.prenotazioniPeriodo(da, a); } catch (e) { S.stat.dati = []; toast(traduciErrore(e)); }
+  if (rotta().v === 'statistiche') $('#app').innerHTML = vistaStatistiche();
+}
+function contaStat(lista) {
+  const oggi = oggiIso();
+  const arr = lista.filter((p) => p.arrivato_il);
+  const nonArr = lista.filter((p) => !p.arrivato_il && p.data < oggi);
+  const somma = (l, k) => l.reduce((t, p) => t + (+p[k] || 0), 0);
+  return { pren: lista.length, coperti: somma(lista, 'ospiti'), arrPren: arr.length, arrPers: somma(arr, 'ospiti'), arrSegg: somma(arr, 'seggioloni'),
+    nonArrPren: nonArr.length, nonArrPers: somma(nonArr, 'ospiti') };
+}
+function vistaStatistiche() {
+  const st = S.stat;
+  let h = barra('Statistiche', 'persone arrivate per periodo', true) + '<main>';
+  h += `<label>Periodo</label><select data-a="statper">${Object.entries(PERIODI).map(([k, v]) => `<option value="${k}" ${st.per === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+  if (st.per === 'libero') h += `<div class="riga2"><div><label>Dal</label><input type="date" data-a="statda" value="${esc(st.da)}"></div><div><label>Al</label><input type="date" data-a="stata" value="${esc(st.a)}"></div></div>`;
+  if (st.da) h += `<div class="m" style="margin:8px 0">Dal <b>${etichettaData(st.da, true)}</b> al <b>${etichettaData(st.a, true)}</b></div>`;
+  if (st.dati === null) return h + '<div class="vuoto">Caricamento…</div></main>';
+  const tot = contaStat(st.dati);
+  const box = (num, txt, cls) => `<div class="statbox ${cls || ''}"><div class="n">${num}</div><div class="l">${txt}</div></div>`;
+  h += '<div class="statgriglia">' + box(tot.arrPers, 'persone arrivate', 'verde') + box(tot.arrPren, 'tavoli arrivati') + box(tot.arrSegg, 'seggioloni (arrivati)')
+    + box(tot.nonArrPers, 'persone non arrivate', 'rosso') + box(tot.coperti, 'coperti prenotati') + box(tot.pren, 'prenotazioni') + '</div>';
+  h += '<div class="m" style="margin:4px 0 10px">Contano come arrivate solo le prenotazioni segnate con "✓ Arrivati". "Non arrivate" = giorni già passati senza arrivo segnato.</div>';
+  // pranzo / cena
+  h += '<table class="stat"><tr><th></th><th>Arrivati</th><th>Non arrivati</th><th>Prenotati</th></tr>';
+  for (const sv of ['pranzo', 'cena']) { const c = contaStat(st.dati.filter((p) => p.servizio === sv)); h += `<tr><td>${SERV[sv]}</td><td><b>${c.arrPers}</b></td><td>${c.nonArrPers}</td><td>${c.coperti}</td></tr>`; }
+  h += '</table>';
+  // per giorno
+  const giorni = [...new Set(st.dati.map((p) => p.data))].sort();
+  if (giorni.length) {
+    h += '<h3 class="sez">Giorno per giorno (persone arrivate)</h3><table class="stat"><tr><th>Giorno</th><th>Pranzo</th><th>Cena</th><th>Totale</th></tr>';
+    for (const g of giorni) {
+      const l = st.dati.filter((p) => p.data === g), pr = contaStat(l.filter((p) => p.servizio === 'pranzo')), ce = contaStat(l.filter((p) => p.servizio === 'cena'));
+      h += `<tr><td>${breveData(g)}</td><td>${pr.arrPers}</td><td>${ce.arrPers}</td><td><b>${pr.arrPers + ce.arrPers}</b></td></tr>`;
+    }
+    h += '</table>';
+  } else h += '<div class="vuoto">Nessuna prenotazione nel periodo.</div>';
+  // elenco completo
+  if (st.dati.length) {
+    h += `<button class="btn sec" style="margin-top:12px;width:100%" data-a="statelenco">${st.elenco ? 'Nascondi' : 'Mostra'} tutte le prenotazioni del periodo (${st.dati.length})</button>`;
+    if (st.elenco) {
+      st.dati.slice().sort((x, y) => (x.data + x.servizio).localeCompare(y.data + y.servizio) || ordinaOrario(x, y)).forEach((p) => {
+        h += `<div class="card"><div class="azione ${p.arrivato_il ? 'ripristinata' : p.data < oggiIso() ? 'cancellata' : ''}">${p.arrivato_il ? 'arrivati' : p.data < oggiIso() ? 'non arrivati' : 'in programma'}</div>${datiCompleti(p, 'prenotazioni')}</div>`;
+      });
+    }
+  }
   return h + '</main>';
 }
 
@@ -954,6 +1033,9 @@ const AZ = {
     try { await DB.elimina('agenda', n.id); await caricaDati(); toast('Nota eliminata'); render(true); } catch (e) { toast(traduciErrore(e)); }
   },
 
+  // statistiche
+  statelenco() { S.stat.elenco = !S.stat.elenco; $('#app').innerHTML = vistaStatistiche(); },
+
   // cestino
   async ripristina(el) {
     const id = Number(el.dataset.id) || el.dataset.id;
@@ -993,6 +1075,16 @@ document.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.dataset && el.dataset.a === 'assetto') AZ.assetto(el);
   if (el.dataset && el.dataset.a === 'filtrost') { S.filtroStorico = el.value; $('#app').innerHTML = vistaStorico(); }
+  if (el.dataset && el.dataset.a === 'statper') {
+    S.stat.per = el.value;
+    if (el.value === 'libero') { const [da, a] = intervalloPeriodo('mese'); S.stat.da = S.stat.da || da; S.stat.a = S.stat.a || a; }
+    caricaStatistiche();
+  }
+  if (el.dataset && (el.dataset.a === 'statda' || el.dataset.a === 'stata') && el.value) {
+    S.stat[el.dataset.a === 'statda' ? 'da' : 'a'] = el.value;
+    if (S.stat.da > S.stat.a) { const t = S.stat.da; S.stat.da = S.stat.a; S.stat.a = t; }
+    caricaStatistiche();
+  }
 });
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && ev.target.id === 'l-pw') AZ[modoLogin === 'registrati' ? 'registrati' : 'accedi']();
