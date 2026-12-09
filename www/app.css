@@ -4,6 +4,7 @@
   --unito:#dfe9fb; --unitobordo:#3b6fc4; --pieno:#f6d4b0; --piennobordo:#c4621b;
   --testo:#222; --grigio:#6b6b6b; --rosso:#b3261e; --linea:#e6dfc8;
   --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--crema);color:var(--testo);
@@ -22,7 +23,7 @@ button,input,select,textarea{font:inherit}
 .logo{font-family:Georgia,"Times New Roman",serif;letter-spacing:.5px}
 .prova{background:var(--oro);color:#2b1d00;text-align:center;font-size:13px;padding:4px}
 
-main{padding:12px;max-width:900px;margin:0 auto}
+main{padding:12px 12px calc(110px + var(--safe-bottom));max-width:900px;margin:0 auto}
 
 /* elenco giorni */
 .giorno{background:var(--carta);border:1px solid var(--linea);border-radius:14px;padding:12px;margin-bottom:10px}
@@ -78,7 +79,7 @@ main{padding:12px;max-width:900px;margin:0 auto}
 /* foglio dal basso */
 #sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:40}
 #sheet{position:fixed;left:0;right:0;bottom:0;z-index:41;background:var(--carta);border-radius:18px 18px 0 0;
-  max-height:92vh;overflow:auto;padding:14px 14px calc(18px + env(safe-area-inset-bottom,0px));
+  max-height:92vh;overflow:auto;padding:14px 14px calc(64px + var(--safe-bottom));
   box-shadow:0 -6px 24px rgba(0,0,0,.25);max-width:700px;margin:0 auto}
 #sheet h3{margin:0 0 4px;font-size:20px}
 #sheet .sub{color:var(--grigio);font-size:13px;margin-bottom:10px}
