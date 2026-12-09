@@ -163,3 +163,11 @@ textarea{min-height:60px}
 .top.home .online{text-align:right;opacity:.95;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top.home .pallino{display:inline-block;width:8px;height:8px;border-radius:50%;background:#7CFC8A;margin-right:5px;box-shadow:0 0 0 2px rgba(255,255,255,.25)}
 .top.home .nessuno{opacity:.7;font-style:italic}
+
+/* storico e cestino: dati completi */
+.card .azione{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--grigio);margin-bottom:4px}
+.card .azione.cancellata{color:#b3261e}
+.card .azione.ripristinata{color:#2e7d32}
+.card .cambi{margin-top:6px;padding:6px 8px;background:rgba(0,0,0,.04);border-radius:8px;font-size:13px}
+.card .canc{margin-top:6px;color:#b3261e}
+.card .passata{margin-top:8px;font-style:italic}

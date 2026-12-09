@@ -574,6 +574,29 @@ function cardPren(p, conTavolo) {
     <div class="a">${p.arrivato_il ? `<button class="btn small sec" data-a="arrivo" data-id="${p.id}" data-v="0">Annulla arrivo</button>` : `<button class="btn small verde" data-a="arrivo" data-id="${p.id}" data-v="1">✓ Arrivati</button>`}<button class="btn small sec" data-a="modpren" data-id="${p.id}">Modifica</button><button class="btn small rosso" data-a="delpren" data-id="${p.id}">Elimina</button></div></div>`;
 }
 
+/* tutti i dati di una prenotazione o nota (per storico e cestino), telefono cliccabile */
+// tasto Ripristina solo se il giorno non è già passato (un giorno passato non è più visibile nell'app)
+function tastoRipristina(s) {
+  const r = s.prima || {};
+  if (r.data && r.data < oggiIso()) return '<div class="m passata">Data passata: non si ripristina</div>';
+  return `<div style="margin-top:8px"><button class="btn small" data-a="ripristina" data-id="${s.id}">↩ Ripristina</button></div>`;
+}
+function datiCompleti(r, tabella) {
+  r = r || {};
+  const tel = r.telefono ? String(r.telefono).replace(/[^\d+]/g, '') : '';
+  const cosa = tabella === 'agenda' ? 'Nota in agenda' : 'Prenotazione';
+  const righe = [];
+  righe.push(`<div class="t">${esc(r.nome || '—')} · x${esc(r.ospiti || '?')}</div>`);
+  righe.push(`<div class="m">${cosa} · ${r.data ? etichettaData(r.data, true) : 'giorno —'} · ${r.servizio ? SERV[r.servizio] : 'servizio —'}${r.orario ? ' · ore ' + esc(r.orario) : ''}</div>`);
+  if (tabella !== 'agenda') righe.push(`<div class="m">Tavolo: <b>${r.tavolo ? esc(nomeUnita(r.tavolo)) : '—'}</b></div>`);
+  righe.push(r.telefono ? `<a class="chiama" href="tel:${esc(tel)}">📞 Chiama ${esc(r.telefono)}</a>` : '<div class="m">Telefono: —</div>');
+  if (tabella !== 'agenda') righe.push(`<div class="m">Seggioloni: ${+r.seggioloni || 0}</div>`);
+  righe.push(`<div class="m">Note: ${r.note ? '📝 ' + esc(r.note) : '—'}</div>`);
+  if (r.arrivato_il) righe.push(`<div class="m">✓ Arrivati alle ${quando(r.arrivato_il).split(' alle ')[1]}</div>`);
+  if (r.creato_il) righe.push(`<div class="m">Inserita da <b>${esc(nomeUtente(r.creato_da))}</b> il ${quando(r.creato_il)}${r.modificato_da ? ` · modificata da <b>${esc(nomeUtente(r.modificato_da))}</b> il ${quando(r.modificato_il)}` : ''}</div>`);
+  return righe.join('');
+}
+
 /* ---------- FOGLIO (tavolo, modulo, conferma) ---------- */
 function renderSheet() {
   const sh = $('#sheet'), s = S.sheet;
@@ -710,11 +733,12 @@ function descriviStorico(s) {
   const r = s.dopo || s.prima || {};
   if (s.tabella === 'prenotazioni' || s.tabella === 'agenda') {
     const cosa = s.tabella === 'agenda' ? 'nota in agenda' : 'prenotazione';
-    let t = `${s.azione} ${cosa} <b>${esc(r.nome)}</b> x${esc(r.ospiti || '?')} · ${r.tavolo ? esc(nomeUnita(r.tavolo)) + ' · ' : ''}${r.data ? breveData(r.data) : ''} ${r.servizio ? SERV[r.servizio] : ''}${r.orario ? ' ' + esc(r.orario) : ''}`;
+    let t = `<div class="azione ${esc(s.azione)}">${esc(s.azione)} ${cosa}</div>` + datiCompleti(r, s.tabella);
+    if (s.azione === 'cancellata') t += tastoRipristina(s);
     if (s.azione === 'modificata' && s.prima && s.dopo) {
       const diff = Object.keys(CAMPI).filter((k) => String(s.prima[k] ?? '') !== String(s.dopo[k] ?? ''))
         .map((k) => { const f = (v) => (k === 'arrivato_il' ? (v ? 'arrivati alle ' + quando(v).split(' alle ')[1] : 'non arrivati') : k === 'tavolo' ? nomeUnita(v) : k === 'data' && v ? breveData(v) : v ?? '—'); return `${CAMPI[k]}: ${esc(f(s.prima[k]))} → ${esc(f(s.dopo[k]))}`; });
-      if (diff.length) t += `<br><small>${diff.join(' · ')}</small>`;
+      if (diff.length) t += `<div class="cambi"><b>Cambiato:</b><br>${diff.join('<br>')}</div>`;
     }
     return t;
   }
@@ -749,13 +773,9 @@ function vistaCestino() {
   if (S.cestino === null) return h + '<div class="vuoto">Caricamento…</div></main>';
   if (!S.cestino.length) return h + '<div class="vuoto">Il cestino è vuoto.</div></main>';
   S.cestino.forEach((s) => {
-    const r = s.prima || {};
-    const cosa = s.tabella === 'agenda' ? 'Nota in agenda' : 'Prenotazione';
-    h += `<div class="card"><div class="t">${esc(r.nome)} x${esc(r.ospiti || '?')}</div>
-      <div class="m">${cosa} · ${r.data ? etichettaData(r.data, true) : ''} ${r.servizio ? SERV[r.servizio] : ''}${r.orario ? ' ' + esc(r.orario) : ''}${r.tavolo ? ' · ' + esc(nomeUnita(r.tavolo)) : ''}${r.telefono ? ' · ' + esc(r.telefono) : ''}</div>
-      ${r.note ? `<div class="m">${esc(r.note)}</div>` : ''}
-      <div class="m">Cancellata il ${quando(s.quando)} da <b>${esc(s.utente_nome || nomeUtente(s.utente))}</b></div>
-      <div style="margin-top:8px"><button class="btn small" data-a="ripristina" data-id="${s.id}">↩ Ripristina</button></div></div>`;
+    h += `<div class="card">${datiCompleti(s.prima, s.tabella)}
+      <div class="m canc">🗑 Cancellata il ${quando(s.quando)} da <b>${esc(s.utente_nome || nomeUtente(s.utente))}</b></div>
+      ${tastoRipristina(s)}</div>`;
   });
   return h + '</main>';
 }
@@ -937,9 +957,9 @@ const AZ = {
   // cestino
   async ripristina(el) {
     const id = Number(el.dataset.id) || el.dataset.id;
-    const s = (S.cestino || []).find((x) => String(x.id) === String(id)); if (!s) return;
+    const s = (S.cestino || []).concat(S.storico || []).find((x) => String(x.id) === String(id) && x.azione !== 'modificata' && x.prima); if (!s) return;
     const r = s.prima || {};
-    if (r.data && r.data < oggiIso() && !(await chiedi(`La data (${etichettaData(r.data)}) è già passata. Ripristinare lo stesso?`, 'Ripristina'))) return;
+    if (r.data && r.data < oggiIso()) { toast('La data è già passata: non si può ripristinare'); return; }
     try {
       let avviso = '';
       if (s.tabella === 'prenotazioni' && r.data) {
@@ -948,6 +968,7 @@ const AZ = {
         try { avviso = await assicuraTavolo(r, altre); } finally { S.assetti = salvati; }
       }
       await DB.ripristina(s.id); await caricaDati(); S.cestino = null; render();
+      if (rotta().v === 'storico') caricaStorico();
       if (avviso) await chiedi(`Ripristinata: ${r.nome}. ${avviso}`, 'OK'); else toast(`Ripristinata: ${r.nome}`);
     }
     catch (e) { toast(traduciErrore(e)); }
