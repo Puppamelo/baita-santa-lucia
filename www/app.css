@@ -199,3 +199,10 @@ h3.sez{font-size:15px;margin:16px 0 4px}
 .avvisochiuso .pill{background:#fff;color:#b3261e}
 .elencoopz .btn{margin-bottom:8px}
 .giorno h2 .tit{color:inherit;font-weight:700;font-size:17px}
+
+/* giardino */
+.map.giardino{aspect-ratio:1080/420;margin-top:10px;background:#eef4e4}
+.badgegiardino{font-style:normal;font-size:12px;font-weight:700;color:#fff;background:#3d7a35;border-radius:6px;padding:2px 7px}
+.pill.attivo{background:#3d7a35;color:#fff}
+.sepmenu{margin:10px 2px 6px;font-weight:700;color:#3d7a35}
+.elencoopz .riga2 .btn{margin-bottom:8px}

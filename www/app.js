@@ -64,8 +64,17 @@ const T = {
   TAV: { nome: 'Taverna',    r: [388, 875, 216, 268], cap: 6, div: true },
   TV2: { nome: 'TV 2',       r: [84, 1190, 226, 258], cap: 5, div: true },
   SOT: { nome: 'Sottoscala', r: [388, 1190, 216, 258],cap: 6, div: true },
-  '7': { nome: '7',          r: [658, 1342, 186, 104],cap: 2 }
+  '7': { nome: '7',          r: [658, 1342, 186, 104],cap: 2 },
+  // GIARDINO (spazio a parte 1080 x 420): in fila come il 5 e il 6 ma in verticale
+  F1:  { nome: 'Fuori 1', breve: 'F1',    r: [28, 95, 118, 200],   cap: 6, div: true, zona: 'giardino' },
+  F2:  { nome: 'Fuori 2', breve: 'F2',    r: [168, 95, 118, 200],  cap: 6, div: true, zona: 'giardino' },
+  F3:  { nome: 'Fuori 3', breve: 'F3',    r: [308, 95, 118, 200],  cap: 6, div: true, zona: 'giardino' },
+  F4:  { nome: 'Fuori 4', breve: 'F4',    r: [448, 95, 118, 200],  cap: 6, div: true, zona: 'giardino' },
+  F5:  { nome: 'Fuori 5', breve: 'F5',    r: [588, 95, 118, 200],  cap: 6, div: true, zona: 'giardino' },
+  GIA: { nome: 'Tavolo giallo', breve: 'Giallo', r: [738, 70, 160, 250], cap: 7, div: true, zona: 'giardino' },
+  GAZ: { nome: 'Gazebo',     r: [905, 300, 165, 100], cap: 3, zona: 'giardino' }
 };
+const GIARDINO = '_giardino', ALT_GIARDINO = 420;
 const MURI = [[8, 58, 1052, 9], [8, 58, 9, 1432], [38, 628, 868, 9], [898, 628, 9, 190], [342, 875, 9, 575]];
 
 const UNIONI = {
@@ -89,7 +98,14 @@ const GRUPPI = [
   { id: 'gC', nome: 'Camino e Separé', tavoli: ['CAM', 'SEP'], unioni: [[], ['CAM+SEP']] },
   { id: 'gT', nome: 'TV 1 e TV 2', tavoli: ['TV1', 'TV2'], unioni: [[], ['TV1+TV2']] },
   { id: 'gS', nome: 'Taverna, Sottoscala e 7', tavoli: ['TAV', 'SOT', '7'], unioni: [[], ['TAV+SOT'], ['SOT+7'], ['TAV+SOT+7']] },
-  { id: 'gG', nome: 'Gelati', tavoli: ['GEL'], unioni: [[]] }
+  { id: 'gG', nome: 'Gelati', tavoli: ['GEL'], unioni: [[]] },
+  { id: 'gF1', nome: 'Fuori 1', tavoli: ['F1'], unioni: [[]], zona: 'giardino' },
+  { id: 'gF2', nome: 'Fuori 2', tavoli: ['F2'], unioni: [[]], zona: 'giardino' },
+  { id: 'gF3', nome: 'Fuori 3', tavoli: ['F3'], unioni: [[]], zona: 'giardino' },
+  { id: 'gF4', nome: 'Fuori 4', tavoli: ['F4'], unioni: [[]], zona: 'giardino' },
+  { id: 'gF5', nome: 'Fuori 5', tavoli: ['F5'], unioni: [[]], zona: 'giardino' },
+  { id: 'gGIA', nome: 'Tavolo giallo', tavoli: ['GIA'], unioni: [[]], zona: 'giardino' },
+  { id: 'gGAZ', nome: 'Gazebo', tavoli: ['GAZ'], unioni: [[]], zona: 'giardino' }
 ];
 
 const nomeMeta = (t, l) => (/^\d/.test(T[t].nome) ? T[t].nome + l : T[t].nome + ' ' + l);
@@ -134,20 +150,24 @@ function etichettaOpz(g, o) {
 // Tutti i tavoli "veri" di un servizio, in base all'assetto scelto
 function calcolaUnita(assetti) {
   const out = [];
+  const giardinoAperto = !!(assetti[GIARDINO] && assetti[GIARDINO].aperto);
   for (const g of GRUPPI) {
+    if (g.zona === 'giardino' && !giardinoAperto) continue;
+    const z = g.zona || 'sala';
     const v = normalizza(g, assetti[g.id]);
     const inU = new Set();
     for (const k of v.u) {
       const membri = k.split('+'); membri.forEach((m) => inU.add(m));
-      out.push({ id: k, nome: UNIONI[k].nome, cap: UNIONI[k].cap, rects: membri.map((m) => T[m].r), gruppo: g.id, tipo: 'unito' });
+      out.push({ id: k, nome: UNIONI[k].nome, cap: UNIONI[k].cap, rects: membri.map((m) => T[m].r), gruppo: g.id, tipo: 'unito', zona: z });
     }
     for (const t of g.tavoli) {
       if (inU.has(t)) continue;
       if (v.d.includes(t)) {
         const [a, b] = meta(T[t].r), c = Math.ceil(T[t].cap / 2);
-        out.push({ id: t + '-A', nome: nomeMeta(t, 'A'), cap: c, rects: [a], gruppo: g.id, tipo: 'meta' });
-        out.push({ id: t + '-B', nome: nomeMeta(t, 'B'), cap: c, rects: [b], gruppo: g.id, tipo: 'meta' });
-      } else out.push({ id: t, nome: T[t].nome, cap: T[t].cap, rects: [T[t].r], gruppo: g.id, tipo: 'intero' });
+        const br = T[t].breve;
+        out.push({ id: t + '-A', nome: nomeMeta(t, 'A'), breve: br && br + 'A', cap: c, rects: [a], gruppo: g.id, tipo: 'meta', zona: z });
+        out.push({ id: t + '-B', nome: nomeMeta(t, 'B'), breve: br && br + 'B', cap: c, rects: [b], gruppo: g.id, tipo: 'meta', zona: z });
+      } else out.push({ id: t, nome: T[t].nome, breve: T[t].breve, cap: T[t].cap, rects: [T[t].r], gruppo: g.id, tipo: 'intero', zona: z });
     }
   }
   return out;
@@ -347,6 +367,10 @@ function ricaricaPresto() {
 
 const CHIUSO = '_chiuso';
 const chiusoDi = (data, serv) => S.assetti.some((a) => a.data === data && a.servizio === serv && a.gruppo === CHIUSO && a.valore && a.valore.chiuso);
+const giardinoDi = (data, serv) => S.assetti.some((a) => a.data === data && a.servizio === serv && a.gruppo === GIARDINO && a.valore && a.valore.aperto);
+async function impostaGiardino(date, servizi, aperto) {
+  for (const d of date) for (const sv of servizi) await DB.salvaAssetto(d, sv, GIARDINO, { aperto });
+}
 async function impostaChiusura(date, servizi, chiuso) {
   for (const d of date) for (const sv of servizi) await DB.salvaAssetto(d, sv, CHIUSO, { chiuso });
 }
@@ -599,7 +623,9 @@ function vistaHome() {
     const d = iso(piuGiorni(oggi, i));
     const chP = chiusoDi(d, 'pranzo'), chC = chiusoDi(d, 'cena');
     const etCh = chP && chC ? 'CHIUSO' : chP ? 'chiuso a pranzo' : chC ? 'chiuso a cena' : '';
-    h += `<div class="giorno ${i === 0 ? 'oggi' : ''} ${chP && chC ? 'chiusogiorno' : ''}"><h2><span class="tit">${etichettaData(d)}${etCh ? ` <em class="badgechiuso">${etCh}</em>` : ''}</span>
+    const gP = giardinoDi(d, 'pranzo'), gC = giardinoDi(d, 'cena');
+    const etG = gP && gC ? '🌳 giardino' : gP ? '🌳 giardino a pranzo' : gC ? '🌳 giardino a cena' : '';
+    h += `<div class="giorno ${i === 0 ? 'oggi' : ''} ${chP && chC ? 'chiusogiorno' : ''}"><h2><span class="tit">${etichettaData(d)}${etCh ? ` <em class="badgechiuso">${etCh}</em>` : ''}${etG ? ` <em class="badgegiardino">${etG}</em>` : ''}</span>
       <span class="dx">${i === 0 ? 'oggi' : i === 1 ? 'domani' : ''}${isAdmin() ? `<button class="tre" data-a="menugiorno" data-d="${d}" aria-label="Opzioni giorno">⋮</button>` : ''}</span></h2><div class="servizi">`;
     for (const s of ['pranzo', 'cena']) {
       const p = prenDi(d, s), cop = p.reduce((a, x) => a + (+x.ospiti || 0), 0), seg = p.reduce((a, x) => a + (+x.seggioloni || 0), 0);
@@ -628,7 +654,7 @@ function vistaMappa(r) {
   let h = barra(etichettaData(data), SERV[serv], true) + '<main>';
   h += `<div class="mapbar"><div class="tot"><b>${cop}</b> coperti${seg ? ` + ${seg} segg.` : ''} · ${pren.length} prenotazioni</div>
     <button class="pill" data-a="vai" data-h="#/s/${data}/${altro}">Vai a ${SERV[altro]}</button>
-    <button class="pill" data-a="zoom">${S.zoom ? '🔍 −' : '🔍 +'}</button></div>`;
+    <button class="pill" data-a="zoom">${S.zoom ? '🔍 −' : '🔍 +'}</button>${isAdmin() ? `<button class="pill ${giardinoDi(data, serv) ? 'attivo' : ''}" data-a="giardino" data-d="${data}" data-s="${serv}" data-v="${giardinoDi(data, serv) ? 0 : 1}">🌳 ${giardinoDi(data, serv) ? 'Chiudi giardino' : 'Giardino'}</button>` : ''}</div>`;
 
   if (chiusoDi(data, serv)) h += `<div class="avvisochiuso">🚫 CHIUSO · ${SERV[serv]}${isAdmin() ? ` <button class="pill" data-a="chiusura" data-d="${data}" data-s="${serv}" data-v="0">Riapri</button>` : ''}</div>`;
   const note = S.agenda.filter((n) => n.data === data && (!n.servizio || n.servizio === serv));
@@ -645,7 +671,7 @@ function vistaMappa(r) {
   h += '<div class="titmappa">BAITA SANTA LUCIA</div>';
   const pc = (q) => `left:${(q[0] / 1080) * 100}%;top:${(q[1] / 1500) * 100}%;width:${(q[2] / 1080) * 100}%;height:${(q[3] / 1500) * 100}%`;
   for (const m of MURI) h += `<div class="muro" style="${pc(m)}"></div>`;
-  for (const u of unita) {
+  const disegnaTavoli = (lista, pc) => { for (const u of lista) {
     const pp = pren.filter((p) => p.tavolo === u.id).sort(ordinaOrario);
     const tot = pp.reduce((a, x) => a + (+x.ospiti || 0), 0);
     const troppi = pp.some((p) => p.ospiti > u.cap);
@@ -664,10 +690,17 @@ function vistaMappa(r) {
         if (pp.length > max) h += `<div class="piu">+${pp.length - max} altre…</div>`;
         h += '</div>';
       }
-      h += `<div class="nome">${esc(i === princ ? u.nome : '↔')}</div></div>`;
+      h += `<div class="nome">${esc(i === princ ? (u.breve || u.nome) : '↔')}</div></div>`;
     });
-  }
+  } };
+  disegnaTavoli(unita.filter((u) => u.zona !== 'giardino'), pc);
   h += '</div></div>';
+  if (giardinoDi(data, serv)) {
+    const pcG = (q) => `left:${(q[0] / 1080) * 100}%;top:${(q[1] / ALT_GIARDINO) * 100}%;width:${(q[2] / 1080) * 100}%;height:${(q[3] / ALT_GIARDINO) * 100}%`;
+    h += `<div class="mapwrap"><div class="map giardino ${S.zoom ? 'zoom' : ''}"><div class="titmappa">🌳 GIARDINO</div>`;
+    disegnaTavoli(unita.filter((u) => u.zona === 'giardino'), pcG);
+    h += '</div></div>';
+  }
   h += `<div class="legenda"><span><i style="background:var(--tav)"></i>libero</span><span><i style="background:var(--pren)"></i>prenotato</span>
     <span><i style="background:var(--unito)"></i>tavoli uniti</span><span><i style="background:var(--pieno)"></i>più ospiti dei posti</span><span><i style="background:#fff;border:2px solid #ff1a1a"></i>non ancora arrivati</span><span>✓ arrivati · S = seggiolone</span></div>`;
 
@@ -724,13 +757,18 @@ function renderSheet() {
         <button class="btn full sec" data-a="chiusura" data-d="${s.data}" data-s="pranzo" data-v="1">Chiuso solo a pranzo</button>
         <button class="btn full sec" data-a="chiusura" data-d="${s.data}" data-s="cena" data-v="1">Chiuso solo a cena</button>
         ${chP || chC ? `<button class="btn full sec" data-a="chiusura" data-d="${s.data}" data-s="tutto" data-v="0">✅ Riapri</button>` : ''}
-        <button class="btn full sec" data-a="chiudipiu" data-d="${s.data}">📅 Chiudi più giorni…</button>
+        <div class="sepmenu">🌳 Giardino esterno: ${giardinoDi(s.data, 'pranzo') && giardinoDi(s.data, 'cena') ? 'aperto' : giardinoDi(s.data, 'pranzo') ? 'aperto a pranzo' : giardinoDi(s.data, 'cena') ? 'aperto a cena' : 'chiuso'}</div>
+        <button class="btn full sec" data-a="giardino" data-d="${s.data}" data-s="tutto" data-v="1">🌳 Apri giardino (pranzo e cena)</button>
+        <div class="riga2"><button class="btn sec" data-a="giardino" data-d="${s.data}" data-s="pranzo" data-v="1">Solo pranzo</button><button class="btn sec" data-a="giardino" data-d="${s.data}" data-s="cena" data-v="1">Solo cena</button></div>
+        ${giardinoDi(s.data, 'pranzo') || giardinoDi(s.data, 'cena') ? `<button class="btn full sec" data-a="giardino" data-d="${s.data}" data-s="tutto" data-v="0">Chiudi giardino</button>` : ''}
+        <button class="btn full sec" data-a="chiudipiu" data-d="${s.data}">📅 Più giorni (chiusure, giardino)…</button>
         <button class="btn full sec" data-a="chiudi">Annulla</button></div>`;
   } else if (s.tipo === 'chiudipiu') {
-    h += `<h3>Chiudi più giorni</h3><div class="sub">Per ferie o chiusure lunghe</div>
+    h += `<h3>Più giorni</h3><div class="sub">Chiusure per ferie, oppure apertura del giardino per un periodo</div>
       <div class="riga2"><div><label>Dal</label><input id="cp-da" type="date" value="${esc(s.da)}"></div><div><label>Al</label><input id="cp-a" type="date" value="${esc(s.a)}"></div></div>
       <label>Cosa</label><select id="cp-cosa"><option value="tutto">Tutto il giorno</option><option value="pranzo">Solo pranzo</option><option value="cena">Solo cena</option></select>
       <div class="azioni"><button class="btn sec" data-a="riaprpiu">Riapri questi giorni</button><button class="btn rosso" data-a="chiudipiuok">Chiudi</button></div>
+      <div class="azioni"><button class="btn sec" data-a="giardinopiu" data-v="0">Chiudi giardino</button><button class="btn" data-a="giardinopiu" data-v="1">🌳 Apri giardino</button></div>
       <button class="btn full sec" style="margin-top:8px" data-a="chiudi">Annulla</button>`;
   } else if (s.tipo === 'conferma') {
     h += `<h3>${esc(s.msg)}</h3><div class="azioni"><button class="btn sec" data-a="conf-no">Annulla</button><button class="btn ${s.rosso ? 'rosso' : ''}" data-a="conf-si">${esc(s.siTesto)}</button></div>`;
@@ -871,6 +909,9 @@ function descriviStorico(s) {
       if (diff.length) t += `<div class="cambi"><b>Cambiato:</b><br>${diff.join('<br>')}</div>`;
     }
     return t;
+  }
+  if (s.tabella === 'assetti' && r.gruppo === GIARDINO) {
+    return `${s.dopo && s.dopo.valore && s.dopo.valore.aperto ? '🌳 <b>giardino aperto</b>' : 'giardino <b>chiuso</b>'} · ${r.data ? breveData(r.data) : ''} ${SERV[r.servizio] || ''}`;
   }
   if (s.tabella === 'assetti' && r.gruppo === CHIUSO) {
     return `${s.dopo && s.dopo.valore && s.dopo.valore.chiuso ? '🚫 segnato <b>CHIUSO</b>' : '✅ <b>riaperto</b>'} · ${r.data ? breveData(r.data) : ''} ${SERV[r.servizio] || ''}`;
@@ -1055,6 +1096,30 @@ const AZ = {
     await AZ._applicaChiusura([d], servizi, chiuso);
   },
   async chiudipiuok() { await AZ._chiudiPiu(true); },
+  async giardino(el) {
+    if (!isAdmin()) return;
+    const d = el.dataset.d, cosa = el.dataset.s, aperto = el.dataset.v === '1';
+    await AZ._applicaGiardino([d], cosa === 'tutto' ? ['pranzo', 'cena'] : [cosa], aperto);
+  },
+  async giardinopiu(el) {
+    let da = $('#cp-da').value, a = $('#cp-a').value; const cosa = $('#cp-cosa').value;
+    if (!da || !a) { toast('Scegli le due date'); return; }
+    if (da > a) { const t = da; da = a; a = t; }
+    const date = []; for (let d = daIso(da); iso(d) <= a; d = piuGiorni(d, 1)) date.push(iso(d));
+    if (date.length > 200) { toast('Massimo 200 giorni per volta'); return; }
+    await AZ._applicaGiardino(date, cosa === 'tutto' ? ['pranzo', 'cena'] : [cosa], el.dataset.v === '1');
+  },
+  async _applicaGiardino(date, servizi, aperto) {
+    if (!aperto) {
+      const fuori = S.pren.filter((p) => date.includes(p.data) && servizi.includes(p.servizio) && /^(F[1-5]|GIA|GAZ)(-[AB])?$/.test(p.tavolo || ''));
+      if (fuori.length && !(await chiedi(`Ci sono ${fuori.length} prenotazioni in giardino (${fuori.map((p) => p.nome).slice(0, 5).join(', ')}). Chiudendo il giardino restano senza tavolo e vanno spostate. Chiudere lo stesso?`, 'Chiudi giardino', true))) return;
+    }
+    try {
+      await impostaGiardino(date, servizi, aperto);
+      await caricaDati(); chiudiSheet(); render(true);
+      toast(aperto ? '🌳 Giardino aperto' : 'Giardino chiuso');
+    } catch (e) { toast(traduciErrore(e)); }
+  },
   async riaprpiu() { await AZ._chiudiPiu(false); },
   async _chiudiPiu(chiuso) {
     let da = $('#cp-da').value, a = $('#cp-a').value; const cosa = $('#cp-cosa').value;
